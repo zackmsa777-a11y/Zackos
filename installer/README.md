@@ -131,12 +131,15 @@ Edit `~/.config/i3/config` and press **Super + Shift + C** to reload key binding
 
 ### KDE Plasma X11
 
-The first session uses one bottom panel with **Applications**, a desktop
-switcher, a taskbar with window titles, the system tray, a clock and
-**Show Desktop**. Dolphin, Konsole and System Settings are pinned to the
-taskbar. Right-click the panel to enter Edit Mode. To use the Orbit
-wallpaper, right-click the desktop, choose **Desktop and Wallpaper** and
-switch the wallpaper type from **Plain Color** to **Image**.
+The bottom panel contains **Applications**, a taskbar with window
+titles, the system tray, a clock and **Show Desktop**. A switcher appears
+when you use multiple virtual desktops. Dolphin, Konsole and System
+Settings are pinned to the taskbar. Right-click the panel to enter Edit
+Mode.
+
+To use the Orbit wallpaper, right-click the desktop, choose **Desktop
+and Wallpaper** and change the wallpaper type from **Plain Color** to
+**Image**. Select **ZackOS Orbit** and click **Apply**.
 
 ### Terminal settings
 

@@ -14,7 +14,9 @@ Click **1** through **5** to switch workspaces. Hover for their names. **Super+S
 
 ![Kitty and Thunar tiled in the same workspace](images/classic/thunar.png)
 
-See [desktop settings](../installer/README.md#desktop-and-system-settings) for the optional Orbit background, CPU and memory meters, automatic Fastfetch and the KDE Plasma X11 layout.
+The optional KDE Plasma X11 session puts [Applications](images/classic/plasma-launcher.png), window titles and the clock on [one bottom panel](images/classic/plasma-desktop.png). [Konsole](images/classic/plasma-konsole.png) opens at the same Zsh prompt. Installing Plasma requires an internet connection.
+
+See [desktop settings](../installer/README.md#desktop-and-system-settings) to use the Orbit background, show CPU and memory usage or run Fastfetch automatically.
 
 ## Install from the ISO
 

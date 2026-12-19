@@ -38,7 +38,7 @@ if sys.argv[1] == "layout":
     assert setting("kdeglobals", "General", "ColorScheme") == "ZackOSOrbit"
     assert setting("konsolerc", "Desktop Entry", "DefaultProfile") == "ZackOS Orbit.profile"
     layout = json.loads(plasma("evaluateScript", """string:print(JSON.stringify(panels().map(p => ({
-        edge: p.location, floating: p.floating, length: p.lengthMode,
+        edge: p.location, height: p.height, floating: p.floating, length: p.lengthMode,
         widgets: p.widgets().map(w => {
             w.currentConfigGroup = ["General"];
             return {type: w.type, icon: w.readConfig("icon", ""), launchers: w.readConfig("launchers", [])};
@@ -48,6 +48,7 @@ if sys.argv[1] == "layout":
     assert len(layout) == 1, layout
     bar = layout[0]
     assert bar["edge"] == "bottom" and not bar["floating"] and bar["length"] == "fill", bar
+    assert bar["height"] >= 30, bar
     widgets = {w["type"]: w for w in bar["widgets"]}
     assert widgets["org.kde.plasma.kickoff"]["icon"] == "zackos-orbit"
     for widget in ("pager", "digitalclock", "systemtray", "showdesktop"):

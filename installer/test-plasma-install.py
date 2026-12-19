@@ -40,7 +40,7 @@ def sign_in(vm, disk, password):
 
 def capture_wallpaper(vm, output):
     # Require the plain desktop and a panel at both ends of the bottom edge.
-    until = time.monotonic() + (150 if vm.options.accel == "tcg" else 45)
+    until = time.monotonic() + (480 if vm.options.accel == "tcg" else 45)
     ready = False
     while time.monotonic() < until:
         vm.screen(output)
@@ -55,11 +55,38 @@ def capture_wallpaper(vm, output):
         if ready and visible:
             return frame
         ready = visible
-        time.sleep(.6)
+        time.sleep(1.5 if vm.options.accel == "tcg" else .6)
     raise RuntimeError("The charcoal desktop and bottom panel did not appear together")
 
 
-def check(vm, iso, init, out):
+def capture_launcher(vm, desktop, output):
+    # The menu opens above the left end of the bottom panel. Keep the
+    # taskbar, its clock, and the empty top of the desktop out of the sample.
+    w, h = desktop.size
+    region = (0, max(h // 3, h - 500), min(w // 2, 620), h - 38)
+    until = time.monotonic() + (120 if vm.options.accel == "tcg" else 15)
+    previous = None
+    while time.monotonic() < until:
+        time.sleep(.6)
+        vm.screen(output)
+        with Image.open(output) as source:
+            image = source.convert("RGB")
+        if image.size != desktop.size:
+            previous = None
+            continue
+        diff = ImageChops.difference(desktop, image).crop(region)
+        if max(ImageStat.Stat(diff).mean) <= 9:
+            previous = None
+            continue
+        if previous is not None:
+            changes = ImageChops.difference(previous, diff).convert("L").histogram()
+            if sum(changes[8:]) <= diff.width * diff.height // 500:
+                return
+        previous = diff
+    raise RuntimeError("The application launcher did not appear")
+
+
+def check(vm, iso, init, out, install_timeout=None):
     root_pass, user_pass = secrets.token_hex(12), secrets.token_hex(10)
     tcg = vm.options.accel == "tcg"
     vm.boot(iso)
@@ -67,7 +94,10 @@ def check(vm, iso, init, out):
     VM["check_live_desktop"](vm, live, out / "live-installer.png")
     live.wait("getent hosts cache.nixos.org")
     try:
-        VM["install_as_live"](live, "plasma-x11", init, root_pass, user_pass)
+        # The online Plasma profile also downloads and unpacks the KDE packages.
+        if install_timeout is None and tcg:
+            install_timeout = 7200
+        VM["install_as_live"](live, "plasma-x11", init, root_pass, user_pass, install_timeout)
     except Exception:
         vm.screen(out / "installer-display.png")
         print(live.run("free -m; df -h /mnt/target 2>/dev/null || :; "
@@ -90,34 +120,28 @@ def check(vm, iso, init, out):
         disk.write_script((HERE / "tests/plasma-session.py").read_text(), "/tmp/zackos-check-plasma.py")
         sign_in(vm, disk, user_pass)
         disk.run("test \"$(stat -c '%u:%a' /tmp/.ICE-unix)\" = 0:1777")
-        # Wait for activity creation before inspecting the first layout.
-        disk.wait("! pgrep -u tester -f '/[.]?ksplashqml(-wrapped)?( |$)'", 100)
+        # A running shell can still be busy loading its first QML scene.
+        # Let the panel render before making synchronous D-Bus queries.
+        disk.wait("! pgrep -u tester -f '/[.]?ksplashqml(-wrapped)?( |$)'", 300 if tcg else 100)
+        desktop = capture_wallpaper(vm, out / "plasma-desktop.png")
         disk.wait(PROBE + "layout", 70)
         print(disk.run(PROBE + "layout"), flush=True)
-        desktop = capture_wallpaper(vm, out / "plasma-desktop.png")
 
         disk.run(PROBE + "launcher")
-        menu = out / "plasma-launcher.png"
-        w, h = desktop.size
-        region = (0, h//12, w//2, 3*h//4)
-        for _ in range(20):
-            time.sleep(.4)
-            vm.screen(menu)
-            with Image.open(menu) as image:
-                diff = ImageChops.difference(desktop, image.convert("RGB")).crop(region)
-            if max(ImageStat.Stat(diff).mean) > 9:
-                break
-        else:
-            raise RuntimeError("The application launcher did not appear")
+        capture_launcher(vm, desktop, out / "plasma-launcher.png")
         key(vm, "esc")
         disk.run(PROBE + "konsole")
-        disk.wait("ls /home/tester/.cache/zsh/zcompdump-* >/dev/null && ! pgrep -u tester -x fastfetch")
+        disk.wait("pgrep -xu tester zsh && ls /home/tester/.cache/zsh/zcompdump-* >/dev/null "
+                  "&& ! pgrep -u tester -x fastfetch", 180 if tcg else 90)
+        # Wait for Konsole to draw the prompt before sending keystrokes.
+        VM["capture_rendered"](vm, out / "plasma-prompt.png", {"#1b1e21": 65000, "#92bbd9": 20},
+                               timeout=180 if tcg else 45)
         for character in "ps -p 1 -o comm= | tee pid1":
             key(vm, {" ": "spc", "-": "minus", "=": "equal", "|": "shift-backslash"}.get(character, character))
         key(vm, "ret")
         expected = "runit" if init == "runit" else "init"
-        disk.wait(f"grep -qx {expected} /home/tester/pid1", 20)
-        time.sleep(.4)
+        disk.wait(f"grep -qx {expected} /home/tester/pid1", 60 if tcg else 20)
+        time.sleep(1.5 if tcg else .4)
         vm.screen(out / "plasma-konsole.png")
         vm.acpi()
         vm.off()
@@ -138,14 +162,18 @@ def main():
     parser.add_argument("init", choices=("runit", "sysvinit"))
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
     parser.add_argument("--memory-mib", type=int, default=4096)
+    parser.add_argument("--install-timeout", type=int, metavar="SECONDS",
+                        help="Guest installation timeout (default: 7200 with QEMU TCG, 900 otherwise)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.install_timeout is not None and args.install_timeout <= 0:
+        parser.error("--install-timeout must be a positive integer")
     args.output.mkdir(parents=True, exist_ok=True)
     options = SimpleNamespace(video="virtio", firmware="bios", accel=args.accel, move_to_sata=False, memory=args.memory_mib)
     with tempfile.TemporaryDirectory(prefix="zackos-plasma-") as directory:
         vm = VM["Qemu"](Path(directory), options)
         try:
-            check(vm, args.iso.resolve(), args.init, args.output)
+            check(vm, args.iso.resolve(), args.init, args.output, args.install_timeout)
         finally:
             vm.close()
 

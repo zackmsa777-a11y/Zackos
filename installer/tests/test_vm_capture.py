@@ -15,6 +15,9 @@ if Image is not None:
     spec = importlib.util.spec_from_file_location("vm_install", script)
     vm_install = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vm_install)
+    spec = importlib.util.spec_from_file_location("plasma_install", script.with_name("test-plasma-install.py"))
+    plasma_install = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plasma_install)
 
 
 @unittest.skipUnless(Image, "requires Pillow")
@@ -74,6 +77,40 @@ class CaptureRenderedTests(unittest.TestCase):
     def test_matching_colors_do_not_suffice_while_the_window_moves(self):
         moved = self.ready.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         self.capture([self.ready, moved, self.ready, self.ready])
+
+    def test_plasma_first_login_waits_for_both_ends_of_the_panel(self):
+        self.vm.options = Mock(accel="tcg")
+        desktop = Image.new("RGB", (320, 240), "#303438")
+        left = desktop.copy()
+        left.paste("#d8ff62", (0, 210, 50, 240))
+        full = left.copy()
+        full.paste("#f4f6ec", (270, 210, 320, 240))
+        frames = iter([desktop, left, left, full, full])
+        self.vm.screen.side_effect = lambda path: next(frames).save(path)
+        with patch.object(plasma_install, "time") as clock:
+            # A cold start under software emulation can take several minutes.
+            clock.monotonic.side_effect = [0, 1, 160, 210, 300, 303]
+            frame = plasma_install.capture_wallpaper(self.vm, self.output)
+        self.assertEqual(self.vm.screen.call_count, 5)
+        self.assertEqual(frame.tobytes(), full.tobytes())
+
+    def test_plasma_ignores_notifications_and_a_partially_drawn_menu(self):
+        self.vm.options = Mock(accel="tcg")
+        desktop = Image.new("RGB", (640, 480), "#303438")
+        notice = desktop.copy()
+        notice.paste("#ffffff", (0, 0, 280, 100))
+        opening = desktop.copy()
+        opening.paste("#405569", (0, 340, 300, 450))
+        menu = desktop.copy()
+        menu.paste("#405569", (0, 180, 300, 450))
+        frames = iter([notice, notice, opening, menu, menu])
+        self.vm.screen.side_effect = lambda path: next(frames).save(path)
+        with patch.object(plasma_install, "time") as clock:
+            clock.monotonic.side_effect = [0, 1, 3, 12, 22, 23]
+            plasma_install.capture_launcher(self.vm, desktop, self.output)
+        self.assertEqual(self.vm.screen.call_count, 5)
+        with Image.open(self.output) as saved:
+            self.assertEqual(saved.tobytes(), menu.tobytes())
 
     def test_blank_display_saves_only_the_diagnostic_frame(self):
         with self.assertRaises(TimeoutError) as error:

@@ -95,6 +95,8 @@ python3 test-vm-install.py ZackOS-dev.iso qemu virtio bios --accel tcg --output 
 To check the Plasma X11 profile, give the guest internet access to
 `cache.nixos.org`. This test installs Plasma on another disposable disk
 and checks the panel, wallpaper, menu and Konsole after sign-in.
+It allows two hours for installation under TCG and 15 minutes with KVM.
+Use `--install-timeout SECONDS` for a slower connection.
 
 ```sh
 python3 test-plasma-install.py ZackOS-dev.iso runit --accel tcg --output plasma-screens
