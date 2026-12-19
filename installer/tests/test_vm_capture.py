@@ -1,4 +1,4 @@
-"""Check VM setup and screenshot selection without booting a guest."""
+"""Check VM setup, serial replies and screenshots without booting a guest."""
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -19,6 +19,19 @@ if Image is not None:
     spec = importlib.util.spec_from_file_location("plasma_install", script.with_name("test-plasma-install.py"))
     plasma_install = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plasma_install)
+
+
+@unittest.skipUnless(Image, "requires Pillow")
+class SerialTests(unittest.TestCase):
+    def test_service_logs_can_interrupt_the_reply_but_both_results_must_be_zero(self):
+        disk = Mock(spec=vm_install.Serial)
+        disk.expect.return_value = (b"assword:", "")
+        disk.until.return_value = "0\nclient connected from 448[0:0]\n1 client rule loaded\n\nZAUTH=0"
+        vm_install.password_check(disk, "sudo id -u", "example")
+        for result in ("1000\nZAUTH=0", "0\nZAUTH=1", "0\nZAUTH=01", "ZAUTH=0", "ZAUTH=0\n0"):
+            with self.subTest(result=result), self.assertRaisesRegex(RuntimeError, "root UID"):
+                disk.until.return_value = result
+                vm_install.password_check(disk, "sudo id -u", "example")
 
 
 @unittest.skipUnless(Image, "requires Pillow")

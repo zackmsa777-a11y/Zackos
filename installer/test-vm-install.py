@@ -394,7 +394,8 @@ def password_check(disk, command, password, *, success=True):
     disk.send(password)
     result = disk.until(disk.prompt, 25)
     if success:
-        if not re.search(r"(?m)^0\s*\n+ZAUTH=0$", result):
+        # acpid can write to the console between id's output and the exit status.
+        if not re.search(r"(?ms)^0\n.*?^ZAUTH=0$", result):
             detail = result.replace(password, "[redacted]")[-400:]
             raise RuntimeError(f"Authenticated command did not report root UID 0: {detail!r}")
     elif "Authentication failure" not in result or not re.search(r"(?m)^ZAUTH=[1-9]\d*$", result):
