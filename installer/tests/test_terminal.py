@@ -20,6 +20,9 @@ class TerminalTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name)
         shutil.copyfile(TERMINAL / "zshrc", self.home / ".zshrc")
+        # Host and vendor completions can prompt for input during compinit.
+        # Keep the stock Zsh functions and their normal permission checks.
+        (self.home / ".zshenv").write_text('fpath=(${fpath:#*/(site-functions|vendor-*)})\n')
         fetch = self.home / "fastfetch"
         fetch.write_text('#!/bin/sh\necho "fetch $*" >> "$HOME/calls"\n')
         fetch.chmod(0o700)

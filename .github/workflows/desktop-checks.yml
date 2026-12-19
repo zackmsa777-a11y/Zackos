@@ -24,7 +24,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             python3-gi python3-gi-cairo python3-pil python3-i3ipc python3-xlib gir1.2-gtk-3.0 \
-            adwaita-icon-theme i3-wm xvfb xauth zsh qemu-system-x86 qemu-utils \
+            adwaita-icon-theme librsvg2-common i3-wm xvfb xauth zsh qemu-system-x86 qemu-utils \
             libdrm-dev libpng-dev zlib1g-dev pkg-config
       - name: Exercise the installer, desktop and power controls
         run: |
