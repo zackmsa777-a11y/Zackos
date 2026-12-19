@@ -1,6 +1,27 @@
 # ZackOS Classic
 
-Classic is the current desktop in the source tree. The [v5.12 Orbit release](v5.12.md) still ships the previous desktop. You can [build a new ISO](build.md#refresh-the-installer-and-desktop) or [switch an existing i3 account](#switch-an-existing-v512-i3-account).
+Classic boots into i3 and offers [OxWM](#install-oxwm) during installation. You can [build the ISO](build.md#refresh-the-installer-and-desktop), use the patch below or [switch an existing Orbit i3 account](#switch-an-existing-v512-i3-account).
+
+## Use the Classic patch
+
+On the ZackOS website, open **Download → ZackOS Classic** for the 5.1 MiB patch kit and its checksum. The kit creates a new bootable ISO and leaves your original image and installed system alone. You can also [build Classic from source](build.md#refresh-the-installer-and-desktop).
+
+On Linux, install `unzip` and `xdelta3`. Put the kit and its checksum beside the [joined and verified 5.12 Orbit image](../README.md#get-the-iso). Allow an extra 2.5 GB for the output. Run these commands from that folder.
+
+```sh
+sha256sum -c ZackOS-Classic-OxWM-patch.zip.sha256 &&
+  unzip ZackOS-Classic-OxWM-patch.zip -d classic &&
+  cd classic &&
+  bash make-iso.sh ../ZackOS-i3.iso
+```
+
+If you have the original Classic image, use `../ZackOS-Classic.iso` in the last command. The script selects the patch by the image checksum and verifies the result. On Windows or macOS, see the manual commands in the kit’s `README.txt`.
+
+The output is `classic/ZackOS-Classic-OxWM.iso`. Its SHA-256 for this kit is
+
+```text
+f94e6f20a8113b679cfd32aa0e08b9c920cc21e735ad94cbec18b51f20ba4f61
+```
 
 ## Try it
 
