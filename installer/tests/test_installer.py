@@ -1,6 +1,7 @@
 """Offline installer checks. All devices, mounts and installation commands are simulated."""
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -295,6 +296,22 @@ class TilingSessionTests(unittest.TestCase):
         self.assertFalse((config / "oxwm").exists())
         self.assertFalse((self.target / "usr/local/bin/oxwm").exists())
         self.assertFalse((self.target / "usr/local/share/applications/oxwm-manual.desktop").exists())
+
+    def test_private_console_umask_does_not_lock_out_the_greeter(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        with core.mounted_target("/dev/vda1"):
+            self.check_session("oxwm", "/usr/local/bin/oxwm")
+        self.assertEqual(os.umask(0o077), 0o077)
+        for directory in ("etc/lightdm", "usr/share/xsessions"):
+            self.assertEqual((self.target / directory).stat().st_mode & 0o777, 0o755)
+        self.assertEqual((self.target / "etc/lightdm/lightdm.conf").stat().st_mode & 0o777, 0o644)
+
+    def test_failed_install_restores_umask_and_unmounts_the_disk(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        with self.assertRaises(core.InstallError), core.mounted_target("/dev/vda1"):
+            raise core.InstallError("copy failed")
+        self.assertEqual(os.umask(0o077), 0o077)
+        core.run.assert_called_with(f"umount -lf {self.target}", check=False)
 
 
 class MediaTests(unittest.TestCase):

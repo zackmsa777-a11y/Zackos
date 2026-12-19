@@ -5,6 +5,7 @@ Designed to run from within the booted live environment (real kernel,
 real mount()/chroot() available - this is NOT the build sandbox).
 """
 import configparser
+from contextlib import contextmanager
 import fcntl
 import json
 import math
@@ -142,9 +143,20 @@ def format_partition(part, label="ZACKROOT"):
     run(f"mke2fs -F -t ext4 -L {label} {part}")
 
 
-def mount_target(part):
+@contextmanager
+def mounted_target(part):
     os.makedirs(TARGET, exist_ok=True)
     run(f"mount {part} {TARGET}")
+    # A root shell with umask 077 leaves LightDM locked out of /etc/lightdm.
+    # Use the same defaults for system files whichever installer started us.
+    previous = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+        for d in ("dev/pts", "dev", "sys", "proc", "boot/efi"):
+            run(f"umount -lf {TARGET}/{d}", check=False)
+        run(f"umount -lf {TARGET}", check=False)
 
 
 MEDIA_BASE = Path("/mnt/zackos-base")
@@ -985,12 +997,6 @@ def configure_power(init, username=None, live=False):
         path.write_text("\n".join(entries) + "\n")
 
 
-def cleanup_mounts():
-    for d in ("dev/pts", "dev", "sys", "proc", "boot/efi"):
-        run(f"umount -lf {TARGET}/{d}", check=False)
-    run(f"umount -lf {TARGET}", check=False)
-
-
 def check_package_cache():
     try:
         with urllib.request.urlopen("https://cache.nixos.org/nix-cache-info", timeout=12) as response:
@@ -1048,8 +1054,7 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
         if esp:
             run(["/usr/sbin/mkfs.fat", "-F", "32", "-n", "ZACKEFI", esp])
         format_partition(part)
-        mount_target(part)
-        try:
+        with mounted_target(part):
             report(1, "Copying the base system")
             copy_system()
             if esp:
@@ -1082,6 +1087,4 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
                 marker.chmod(0o600)
             report(4, "Finishing writes to the disk")
             run(["sync"])
-        finally:
-            cleanup_mounts()
         log("Install complete!")
