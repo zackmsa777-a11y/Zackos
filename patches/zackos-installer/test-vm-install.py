@@ -310,7 +310,10 @@ def capture_rendered(vm, path, minimum_pixels, timeout=45):
                 return
         previous = frame if ready else None
         if time.monotonic() >= deadline:
-            raise TimeoutError(f"{path.name} did not render and settle, pixels {counts}, expected {minimum_pixels}")
+            failure = path.with_name(f"{path.stem}-timeout.png")
+            shutil.copyfile(sample, failure)
+            raise TimeoutError(f"{path.name} did not render and settle, pixels {counts}, "
+                               f"expected {minimum_pixels}. Last frame saved as {failure}")
         time.sleep(.25)
 
 
@@ -455,7 +458,9 @@ def check_vm(vm, opt):
     disk.run("xdotool key Escape; xdotool key Super_L+Return")
     disk.wait("xdotool search --onlyvisible --class kitty && pgrep -xu tester zsh")
     # Fastfetch keys and the terminal foreground text.
-    capture_rendered(vm, opt.output / "kitty.png", {"#75c9bd": 300, "#e9efe5": 200})
+    # Under software emulation Zsh can start well before Kitty's first GL frame.
+    capture_rendered(vm, opt.output / "kitty.png", {"#75c9bd": 300, "#e9efe5": 200},
+                     timeout=180 if tcg else 45)
     print("Signed in to i3, opened the launcher and Kitty.", flush=True)
     if opt.init == "runit":
         check_console_terminals(disk)

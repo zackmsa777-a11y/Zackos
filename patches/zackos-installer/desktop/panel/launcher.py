@@ -265,7 +265,8 @@ class Launcher(Gtk.Window):
         else:
             self.filter()
         available = height - HEIGHT - 14
-        rows = min(7, max(2, len(self.catalog)), max(1, (available - 96) // ROW_HEIGHT))
+        # Fit the bundled apps and the live installer without a lone hidden row.
+        rows = min(9, max(2, len(self.catalog)), max(1, (available - 96) // ROW_HEIGHT))
         self.set_size_request(min(400, width-16), min(96 + rows * ROW_HEIGHT, available))
         self.opened = True
         self.realize()

@@ -60,13 +60,17 @@ class CaptureRenderedTests(unittest.TestCase):
         moved = self.ready.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         self.capture([self.ready, moved, self.ready, self.ready])
 
-    def test_blank_display_times_out_without_publishing_a_screenshot(self):
+    def test_blank_display_saves_only_the_diagnostic_frame(self):
         with self.assertRaises(TimeoutError) as error:
             self.capture([self.blank] * 5, timeout=1)
         self.assertEqual(self.vm.screen.call_count, 5)
         self.assertIn(self.output.name, str(error.exception))
         self.assertIn(str(self.minimum), str(error.exception))
         self.assertFalse(self.output.exists())
+        diagnostic = self.output.with_name("installer-timeout.png")
+        self.assertIn(str(diagnostic), str(error.exception))
+        with Image.open(diagnostic) as image:
+            self.assertEqual(image.tobytes(), self.blank.tobytes())
 
 
 if __name__ == "__main__":

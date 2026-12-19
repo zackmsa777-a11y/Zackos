@@ -14,8 +14,9 @@ DESKTOP = Path(__file__).resolve().parents[1] / "desktop"
 HAS_PANEL = all(find_spec(name) for name in ("gi", "cairo", "Xlib", "i3ipc"))
 if HAS_PANEL:
     with patch.object(sys, "path", [str(DESKTOP / "panel"), *sys.path]):
-        from main import DesktopPanel, Gdk, Gio, Launcher, SystemStats
-        from panelbar import Panel, Workspaces
+        from main import DesktopPanel, Gdk, Gio, Gtk, Launcher, SystemStats
+        from launcher import ROW_HEIGHT
+        from panelbar import HEIGHT, Panel, Workspaces
 
 
 class ConfigTests(unittest.TestCase):
@@ -82,6 +83,26 @@ class LauncherTests(unittest.TestCase):
         self.lookup = provider.start()
         self.addCleanup(provider.stop)
         self.menu.filter()
+
+    def test_bundled_apps_fit_and_small_displays_stay_bounded(self):
+        panel = Gtk.Window()
+        self.addCleanup(panel.destroy)
+        panel.apps = Gtk.Button()
+        panel.show()
+        for height, count in ((800, 8), (800, 9), (480, 9)):
+            with self.subTest(height=height, count=count):
+                self.lookup.return_value = [app(f"Tool {n}") for n in range(count)]
+                panel.bounds = (0, 0, 800, height)
+                self.menu.catalog_changed(None)
+                self.menu.open_menu(panel)
+                try:
+                    self.assertEqual(len(self.menu.results), count)
+                    requested = self.menu.get_size_request().height
+                    self.assertLessEqual(HEIGHT + 14 + requested, height)
+                    if height == 800:
+                        self.assertGreaterEqual(requested, 96 + count * ROW_HEIGHT)
+                finally:
+                    self.menu.close_menu()
 
     def test_keyboard_selects_filtered_rows_and_reuses_widgets(self):
         rows = self.menu.catalog.copy()
