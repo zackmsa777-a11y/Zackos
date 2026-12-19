@@ -1,16 +1,38 @@
 # ZackOS interactive shell
 bindkey -e
+# Search history by the text before the cursor with Up and Down.
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+bindkey '^[OA' up-line-or-beginning-search
+bindkey '^[OB' down-line-or-beginning-search
+
 HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history"
 HISTSIZE=10000
 SAVEHIST=10000
-(umask 077; mkdir -p -- "${HISTFILE:h}" "${XDG_CACHE_HOME:-$HOME/.cache}/zsh")
-setopt append_history hist_ignore_dups hist_ignore_space
+setopt inc_append_history hist_ignore_dups hist_ignore_space
+zsh_cache="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+if [[ ! -d ${HISTFILE:h} || ! -d $zsh_cache ]]; then
+    (umask 077; mkdir -p -- "${HISTFILE:h}" "$zsh_cache")
+fi
 autoload -Uz compinit
-compinit -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump-$ZSH_VERSION"
+compinit -d "$zsh_cache/zcompdump-$ZSH_VERSION"
+unset zsh_cache
 
-# Green on success, coral after a failed command. %~ abbreviates the home path.
-PROMPT='%F{10}%B%n%b%f%F{8}@%f%F{6}%m%f  %B%~%b %(?.%F{10}.%F{1})❯%f '
-if [[ -t 1 && ( -n $KITTY_WINDOW_ID || -n $KONSOLE_VERSION ) && -z $ZACKOS_FETCH_SHOWN ]] && (( $+commands[fastfetch] )); then
+# Zsh re-evaluates these widths on resize. Leave room to type in tiled windows.
+PROMPT='%-56(l.%F{6}%20>…>%n@%m%>>%f  .)'
+PROMPT+='%B%-18<…<%~%<<%b %(?.%F{10}.%F{1}[%?] )❯%f '
+
+# Only print a summary at a fresh graphical prompt. Keep small splits usable.
+if [[ -t 0 && -t 1 && -z $ZSH_EXECUTION_STRING && -z $ZACKOS_FETCH_SHOWN &&
+      ( -n $KITTY_WINDOW_ID || -n $KONSOLE_VERSION ) ]] &&
+   (( $+commands[fastfetch] && COLUMNS >= 40 && LINES >= 9 )); then
     export ZACKOS_FETCH_SHOWN=1
-    fastfetch
+    if (( COLUMNS >= 68 && LINES >= 18 )); then
+        fastfetch
+    else
+        fastfetch --logo none --structure os:kernel:memory:uptime:break
+    fi
 fi

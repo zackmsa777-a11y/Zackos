@@ -34,6 +34,8 @@ class DesktopPanel(Gtk.Application):
         self.mode = "default"
         self.ready = False
         self.stopping = threading.Event()
+        self.refresh_pending = threading.Event()
+        self.focused_window = self.focused_panel = None
         self.connection = None
 
     def do_startup(self):
@@ -85,11 +87,16 @@ class DesktopPanel(Gtk.Application):
             self.toggle_launcher(self.panels.get(active) or next(iter(self.panels.values())))
 
     def watch_i3(self):
-        def changed(_ipc, event):
-            if hasattr(event, "pango_markup"):
-                GLib.idle_add(self.set_mode, event.change)
-            else:
+        def changed(_ipc, _event):
+            # One desktop snapshot covers a burst of related i3 events.
+            if not self.refresh_pending.is_set():
+                self.refresh_pending.set()
                 GLib.idle_add(self.refresh)
+
+        def title_changed(_ipc, event):
+            window = event.container
+            if window.focused:
+                GLib.idle_add(self.set_window_title, window.window, window.name)
 
         def shutdown(_ipc, event):
             if event.change == "exit":
@@ -100,11 +107,14 @@ class DesktopPanel(Gtk.Application):
             while not self.stopping.is_set():
                 try:
                     stream = i3ipc.Connection(socket_path=socket_path(display))
-                    for kind in (i3ipc.Event.WORKSPACE, i3ipc.Event.OUTPUT, i3ipc.Event.MODE,
-                                 i3ipc.Event.WINDOW_FOCUS, i3ipc.Event.WINDOW_TITLE, i3ipc.Event.WINDOW_CLOSE):
+                    for kind in (i3ipc.Event.WORKSPACE, i3ipc.Event.OUTPUT,
+                                 i3ipc.Event.WINDOW_FOCUS, i3ipc.Event.WINDOW_CLOSE):
                         stream.on(kind, changed)
+                    stream.on(i3ipc.Event.MODE, lambda _ipc, event: GLib.idle_add(self.set_mode, event.change))
+                    stream.on(i3ipc.Event.WINDOW_TITLE, title_changed)
                     stream.on(i3ipc.Event.SHUTDOWN, shutdown)
-                    GLib.idle_add(self.refresh)
+                    GLib.idle_add(self.set_mode, "default")
+                    changed(stream, None)
                     stream.main()
                 except (OSError, EOFError):
                     pass
@@ -115,11 +125,18 @@ class DesktopPanel(Gtk.Application):
     def set_mode(self, mode):
         self.mode = mode
         for bar in self.panels.values():
-            bar.mode.set_text(mode)
-            bar.mode.set_visible(mode != "default")
+            bar.set_mode(mode)
+        return False
+
+    def set_window_title(self, window, name):
+        # Title events already include the new name, even when a terminal
+        # changes it dozens of times a second. Ignore stale events after focus moves.
+        if window and window == self.focused_window and self.focused_panel:
+            self.focused_panel.set_focus_title(name or "")
         return False
 
     def refresh(self):
+        self.refresh_pending.clear()
         try:
             ipc = self.current_ipc()
             spaces = ipc.get_workspaces()
@@ -144,32 +161,39 @@ class DesktopPanel(Gtk.Application):
         by_number = {ws.num: ws.name for ws in spaces}
         defaults = [by_number.get(n, f"{n}:{title}") for n, title in enumerate(SPACES, 1)]
         selected_output = next((w.output for w in spaces if w.focused), None)
+        self.focused_window = focused.window if focused else None
+        self.focused_panel = None
+        urgent = {ws.name for ws in spaces if ws.urgent}
         for output in outputs:
             if output.name not in self.panels:
                 bar = Panel(self, output, scales.get(output.name, 1))
                 self.panels[output.name] = bar
                 self.add_window(bar)
                 bar.show_all()
+                bar.set_mode(self.mode)
             bar = self.panels[output.name]
-            title = ""
-            if bar.bounds[2] >= 1050 and output.name == selected_output and focused and focused.window:
-                title = focused.name or ""
-            bar.focus_title.set_text(title)
-            bar.focus_title.set_tooltip_text(title or None)
+            if output.name == selected_output and self.focused_window:
+                self.focused_panel = bar
+                bar.set_focus_title(focused.name or "")
+            else:
+                bar.set_focus_title("")
             local = [ws for ws in spaces if ws.output == output.name]
             active = next((ws.name for ws in local if ws.visible), None)
             extra = [ws.name for ws in local if ws.name not in defaults]
-            bar.spaces.update(defaults + extra, active, {ws.name for ws in spaces if ws.urgent})
-        self.set_mode(self.mode)
+            bar.spaces.update(defaults + extra, active, urgent)
         return False
 
     def update_stats(self):
-        load, memory = self.stats.read()
-        for bar in self.panels.values():
+        bars = self.panels.values()
+        load = memory = None
+        if any(bar.chart for bar in bars):
+            load, memory = self.stats.read(include_memory=any(bar.mem for bar in bars))
+        for bar in bars:
             bar.update_stats(load, memory)
         return True
 
     def switch_workspace(self, name):
+        self.launcher.close_menu()
         # Use the exact name i3 reported, including user-defined names and punctuation.
         escaped = name.replace("\\", "\\\\").replace('"', '\\"')
         try:

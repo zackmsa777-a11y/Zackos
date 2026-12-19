@@ -7,26 +7,78 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 from panelbar import Glyph, HEIGHT, Motion, label, styled
 
 PREFERRED = ("org.zackos.Installer.desktop", "firefox.desktop", "thunar.desktop", "kitty.desktop")
+SHORTCUTS = {"firefox.desktop": "Super+B", "thunar.desktop": "Super+F2", "kitty.desktop": "Super+Enter"}
+ROW_HEIGHT = 48
 FALLBACK = {
-    "firefox.desktop": ("Web browser", "web-browser-symbolic", "web"),
-    "thunar.desktop": ("File manager", "folder", "files"),
-    "thunar-bulk-rename.desktop": ("Rename files", "edit", "edit"),
-    "thunar-settings.desktop": ("File manager settings", "settings", "settings"),
-    "rxvt-unicode.desktop": ("Terminal emulator", "terminal", "term"),
-    "kitty.desktop": ("ZackOS terminal", "utilities-terminal", "term"),
-    "xterm.desktop": ("Terminal emulator", "terminal", "term"),
+    "org.zackos.Installer.desktop": ("System installer", "zackos"),
+    "firefox.desktop": ("Web browser", "web-browser-symbolic"),
+    "thunar.desktop": ("File manager", "folder"),
+    "thunar-bulk-rename.desktop": ("Rename files", "edit"),
+    "thunar-settings.desktop": ("File manager settings", "settings"),
+    "rxvt-unicode.desktop": ("Terminal emulator", "terminal"),
+    "kitty.desktop": ("ZackOS terminal", "utilities-terminal"),
+    "xterm.desktop": ("Terminal emulator", "terminal"),
 }
 
 
-def app_details(app):
-    name = app.get_name()
-    generic, icon, tint = FALLBACK.get(app.get_id(), ("", "application-x-executable-symbolic", "other"))
-    if app.get_id() == "thunar.desktop" and name == "Thunar File Manager":
-        name = "Thunar"
-    subtitle = generic or getattr(app, "get_generic_name", lambda: "")() or app.get_description() or ""
-    if subtitle.casefold() == name.casefold():
-        subtitle = app.get_description() or ""
-    return name, subtitle, icon, tint
+def app_icon(app, fallback):
+    if fallback in ("zackos", "terminal", "folder", "settings", "edit"):
+        return styled(Glyph(fallback, 24), "app-icon")
+    theme = Gtk.IconTheme.get_default()
+    icon = app.get_icon()
+    if not icon or not theme.lookup_by_gicon(icon, 24, Gtk.IconLookupFlags.USE_BUILTIN):
+        if not theme.has_icon(fallback):
+            return styled(Glyph("grid", 24), "app-icon")
+        icon = Gio.ThemedIcon.new(fallback)
+    image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
+    image.set_pixel_size(24)
+    return image
+
+
+class AppRow(Gtk.ListBoxRow):
+    """Keep the icon, labels and searchable metadata for the life of an XDG entry."""
+    def __init__(self, app, position):
+        super().__init__()
+        self.app = app
+        self.order = position
+        app_id, name = app.get_id(), app.get_name()
+        if app_id == "thunar.desktop" and name == "Thunar File Manager":
+            name = "Thunar"
+        self.name = name.casefold()
+        generic, icon = FALLBACK.get(app_id, ("", "application-x-executable-symbolic"))
+        subtitle = generic or getattr(app, "get_generic_name", lambda: "")() or app.get_description() or ""
+        if subtitle.casefold() == self.name:
+            subtitle = app.get_description() or ""
+        keywords = getattr(app, "get_keywords", lambda: [])() or []
+        self.tokens = " ".join((name, subtitle, app.get_executable() or "", *keywords)).casefold()
+        self.set_can_focus(False)
+        self.set_size_request(-1, ROW_HEIGHT)
+        self.get_accessible().set_name("Launch " + name)
+        self.get_accessible().set_description(app.get_description() or subtitle)
+        content = Gtk.Box(spacing=12)
+        content.add(app_icon(app, icon))
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text.set_valign(Gtk.Align.CENTER)
+        for string, css in ((name, "app-name"), (subtitle, "subtitle")):
+            if string:
+                line = label(string, css)
+                line.set_xalign(0)
+                line.set_single_line_mode(True)
+                line.set_ellipsize(Pango.EllipsizeMode.END)
+                text.add(line)
+        content.pack_start(text, True, True, 0)
+        self.set_has_tooltip(True)
+        self.connect("query-tooltip", self.show_overflow, text)
+        if app_id in SHORTCUTS:
+            content.add(label(SHORTCUTS[app_id], "shortcut"))
+        self.add(content)
+
+    def show_overflow(self, _row, _x, _y, _keyboard, tooltip, text):
+        lines = text.get_children()
+        if any(line.get_layout().is_ellipsized() for line in lines):
+            tooltip.set_text("\n".join(line.get_text() for line in lines))
+            return True
+        return False
 
 
 def shape(width, height, radius):
@@ -55,55 +107,53 @@ class Launcher(Gtk.Window):
         self.progress = 0
         self.opened = False
         self.panel = None
-        self.catalog = []
+        self.catalog, self.results = [], []
         self.dirty = True
         self.monitor = Gio.AppInfoMonitor.get()
         self.monitor.connect("changed", self.catalog_changed)
-        self.selected = 0
-        self.cards, self.results = [], []
-        self.cols = 2
 
         outer = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "launcher")
         self.add(outer)
-        heading = styled(Gtk.Box(spacing=10), "heading")
+        heading = styled(Gtk.Box(spacing=8), "heading")
         outer.add(heading)
-        title = label("Applications", "title")
-        title.set_xalign(0)
-        heading.pack_start(title, True, True, 0)
-        escape = styled(Gtk.Button(label="Esc"), "keycap")
-        escape.set_valign(Gtk.Align.CENTER)
-        escape.set_tooltip_text("Close applications")
-        escape.connect("clicked", lambda _button: self.close_menu())
-        heading.add(escape)
-
         self.search = styled(Gtk.SearchEntry(), "search")
+        # GTK 3 hides its native placeholder as soon as the entry gains focus.
         search_area = Gtk.Overlay()
         search_area.add(self.search)
         self.placeholder = label("Search applications", "placeholder")
         self.placeholder.set_halign(Gtk.Align.START)
-        self.placeholder.set_valign(Gtk.Align.CENTER)
-        self.placeholder.set_no_show_all(True)
         search_area.add_overlay(self.placeholder)
         search_area.set_overlay_pass_through(self.placeholder, True)
         self.search.get_accessible().set_name("Search applications")
         self.search.connect("changed", lambda _entry: self.filter())
         self.search.connect("activate", lambda _entry: self.launch_selected())
-        outer.add(search_area)
+        heading.pack_start(search_area, True, True, 0)
+        escape = styled(Gtk.Button(label="Esc"), "keycap")
+        escape.set_valign(Gtk.Align.CENTER)
+        escape.get_accessible().set_name("Close applications")
+        escape.set_tooltip_text("Close applications")
+        escape.connect("clicked", lambda _button: self.close_menu())
+        heading.add(escape)
+
         self.scroll = Gtk.ScrolledWindow()
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.scroll.set_overlay_scrolling(False)
         outer.pack_start(self.scroll, True, True, 0)
-        self.grid = styled(Gtk.Grid(column_spacing=7, row_spacing=7), "app-grid")
-        self.grid.set_column_homogeneous(True)
-        self.grid.set_valign(Gtk.Align.START)
-        self.scroll.add(self.grid)
+        self.apps = styled(Gtk.ListBox(), "applications")
+        self.apps.set_sort_func(lambda a, b: a.order - b.order)
+        empty = label("No applications found", "empty")
+        empty.show()
+        self.apps.set_placeholder(empty)
+        self.apps.connect("row-activated", lambda _list, row: self.launch(row.app))
+        self.scroll.add(self.apps)
         footer = styled(Gtk.Box(spacing=14), "footer")
         self.count = label("", "count")
+        self.count.set_ellipsize(Pango.EllipsizeMode.END)
         footer.pack_start(self.count, True, True, 0)
         self.count.set_xalign(0)
-        footer.add(label("↑ ↓  Navigate", "hint"))
+        footer.add(label("↑ ↓  Select", "hint"))
         footer.add(label("↵  Open", "hint"))
         outer.add(footer)
+        outer.show_all()
 
     def catalog_changed(self, _monitor):
         self.dirty = True
@@ -112,80 +162,56 @@ class Launcher(Gtk.Window):
 
     def filter(self):
         if self.dirty:
-            self.catalog = []
-            for app in Gio.AppInfo.get_all():
-                if not app.should_show():
-                    continue
-                name, subtitle, icon, tint = app_details(app)
-                keywords = getattr(app, "get_keywords", lambda: [])() or []
-                tokens = " ".join((name, subtitle, app.get_executable() or "", *keywords)).casefold()
-                self.catalog.append((app, name, subtitle, icon, tint, tokens))
-            self.catalog.sort(key=lambda row: (
-                PREFERRED.index(row[0].get_id()) if row[0].get_id() in PREFERRED else len(PREFERRED),
-                row[1].casefold()))
+            for row in self.catalog:
+                row.destroy()
+            apps = [app for app in Gio.AppInfo.get_all() if app.should_show()]
+            apps.sort(key=lambda app: (
+                PREFERRED.index(app.get_id()) if app.get_id() in PREFERRED else len(PREFERRED),
+                app.get_name().casefold()))
+            self.catalog = [AppRow(app, index) for index, app in enumerate(apps)]
+            for row in self.catalog:
+                self.apps.add(row)
+            self.apps.show_all()
             self.dirty = False
-        self.placeholder.set_visible(not self.search.get_text())
-        terms = self.search.get_text().casefold().split()
-        self.results = [row for row in self.catalog if all(t in row[-1] for t in terms)]
-        for widget in self.grid.get_children():
-            widget.destroy()
-        self.cards = []
-        self.selected = 0
-        for index, (app, name, subtitle, fallback, tint, _) in enumerate(self.results):
-            item = styled(Gtk.Button(), "app-card")
-            item.get_accessible().set_name("Launch " + name)
-            item.set_tooltip_text(app.get_description() or name)
-            item.connect("clicked", lambda _item, chosen=app: self.launch(chosen))
-            content = Gtk.Box(spacing=10)
-            badge = styled(styled(Gtk.Box(), "icon-tile"), tint)
-            badge.set_halign(Gtk.Align.CENTER)
-            badge.set_valign(Gtk.Align.CENTER)
-            gicon = app.get_icon()
-            theme = Gtk.IconTheme.get_default()
-            if fallback in ("terminal", "folder", "settings", "edit"):
-                image = Glyph(fallback, 25)
-            elif gicon and theme.lookup_by_gicon(gicon, 26, Gtk.IconLookupFlags.USE_BUILTIN):
-                image = Gtk.Image.new_from_gicon(gicon, Gtk.IconSize.LARGE_TOOLBAR)
-                image.set_pixel_size(25)
-            else:
-                image = Glyph("grid", 25)
-            badge.add(image)
-            content.add(badge)
-            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            text.set_valign(Gtk.Align.CENTER)
-            for string, css in ((name, "app-name"), (subtitle, "subtitle")):
-                if string:
-                    line = label(string, css)
-                    line.set_xalign(0)
-                    line.set_ellipsize(Pango.EllipsizeMode.END)
-                    line.set_max_width_chars(19)
-                    text.pack_start(line, False, False, 0)
-            content.pack_start(text, True, True, 0)
-            item.add(content)
-            self.grid.attach(item, index % self.cols, index // self.cols, 1, 1)
-            self.cards.append(item)
-        if not self.cards:
-            self.grid.attach(label("No applications found", "empty"), 0, 0, self.cols, 1)
+        query = self.search.get_text()
+        self.placeholder.set_visible(not query)
+        terms = query.casefold().split()
+        query = " ".join(terms)
+        self.results = []
+        for row in self.catalog:
+            match = all(term in row.tokens for term in terms)
+            row.set_visible(match)
+            if match:
+                self.results.append(row)
+        # Prefer an exact or prefix name match over a keyword hit. Preserve the
+        # default order within each group and leave the widgets in place.
+        if query:
+            self.results.sort(key=lambda row: (row.name != query, not row.name.startswith(query)))
+        if any(row.order != index for index, row in enumerate(self.results)):
+            for index, row in enumerate(self.results):
+                row.order = index
+            self.apps.invalidate_sort()
         total = len(self.results)
-        self.count.set_text(f"{total} application" + ("" if total == 1 else "s"))
-        self.grid.show_all()
-        self.scroll.get_vadjustment().set_value(0)
+        self.count.set_text(f"{total} app" + ("" if total == 1 else "s"))
+        self.count.set_tooltip_text(None)
         self.choose(0)
 
     def choose(self, index):
-        if not self.cards:
+        if not self.results:
+            self.apps.unselect_all()
             return
-        self.cards[self.selected].get_style_context().remove_class("chosen")
-        self.selected = max(0, min(index, len(self.cards)-1))
-        card = self.cards[self.selected]
-        card.get_style_context().add_class("chosen")
-        pos = card.translate_coordinates(self.grid, 0, 0)
-        if pos:
-            self.scroll.get_vadjustment().clamp_page(pos[1], pos[1] + card.get_allocated_height())
+        self.selected = max(0, min(index, len(self.results) - 1))
+        row = self.results[self.selected]
+        self.apps.select_row(row)
+        if self.selected:
+            rect = row.get_allocation()
+            self.scroll.get_vadjustment().clamp_page(rect.y, rect.y + rect.height)
+        else:
+            self.scroll.get_vadjustment().set_value(0)
 
     def launch_selected(self):
         if self.results:
-            self.launch(self.results[self.selected][0])
+            self.launch(self.results[self.selected].app)
 
     def launch(self, app):
         context = self.get_display().get_app_launch_context()
@@ -203,11 +229,9 @@ class Launcher(Gtk.Window):
         shortcut = event.state & (Gdk.ModifierType.MOD4_MASK | Gdk.ModifierType.SUPER_MASK)
         if key == Gdk.KEY_Escape or (shortcut and key in (Gdk.KEY_d, Gdk.KEY_D)):
             self.close_menu()
-        elif key in (Gdk.KEY_Down, Gdk.KEY_Up):
-            self.choose(self.selected + (self.cols if key == Gdk.KEY_Down else -self.cols))
-            self.search.grab_focus()
-        elif key in (Gdk.KEY_Right, Gdk.KEY_Left) and not self.search.get_text():
-            self.choose(self.selected + (1 if key == Gdk.KEY_Right else -1))
+        elif key in (Gdk.KEY_Down, Gdk.KEY_Up) and self.results:
+            self.choose(self.selected + (1 if key == Gdk.KEY_Down else -1))
+            self.search.grab_focus_without_selecting()
         else:
             return False
         return True
@@ -224,7 +248,7 @@ class Launcher(Gtk.Window):
         self.progress = progress
         width, height = self.get_size()
         visible = max(1, round(height*progress))
-        self.get_window().shape_combine_region(shape(width, visible, 14), 0, 0)
+        self.get_window().shape_combine_region(shape(width, visible, 9), 0, 0)
 
     def open_menu(self, panel):
         if self.panel:
@@ -235,23 +259,23 @@ class Launcher(Gtk.Window):
         panel.apps.get_style_context().add_class("open")
         self.set_transient_for(panel)
         x, y, width, height = panel.bounds
-        self.cols = 2 if width >= 475 else 1
-        # Reserve room for the panel and keep the last row reachable on small outputs.
-        self.move(x+8, y+HEIGHT+4)
-        self.search.set_text("")
-        self.count.set_tooltip_text(None)
-        self.filter()
-        rows = min(5, max(2, (len(self.catalog)+self.cols-1)//self.cols))
-        self.set_size_request(min(512, width-16), min(150 + rows*63, height-HEIGHT-12))
+        self.move(x+8, y+HEIGHT+6)
+        if self.search.get_text():
+            self.search.set_text("")  # The changed signal also filters the list.
+        else:
+            self.filter()
+        available = height - HEIGHT - 14
+        rows = min(7, max(2, len(self.catalog)), max(1, (available - 96) // ROW_HEIGHT))
+        self.set_size_request(min(400, width-16), min(96 + rows * ROW_HEIGHT, available))
         self.opened = True
         self.realize()
         self.set_progress(0)
-        self.show_all()
+        self.show()
         self.search.grab_focus()
         self.get_display().get_default_seat().grab(
             self.get_window(), Gdk.SeatCapabilities.ALL_POINTING | Gdk.SeatCapabilities.KEYBOARD,
             True, None, None, None)
-        self.motion.run(230, self.set_progress)
+        self.motion.run(150, self.set_progress)
 
     def close_menu(self):
         if not self.opened:
@@ -261,4 +285,4 @@ class Launcher(Gtk.Window):
         self.panel.apps.get_style_context().remove_class("open")
         self.panel.apps.set_has_tooltip(True)
         initial = self.progress
-        self.motion.run(150, lambda f: self.set_progress(initial*(1-f)), self.hide)
+        self.motion.run(100, lambda f: self.set_progress(initial*(1-f)), self.hide)

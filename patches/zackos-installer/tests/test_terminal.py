@@ -1,0 +1,66 @@
+"""Check the shipped Zsh defaults in a temporary home with a real pseudo-terminal."""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import termios
+import unittest
+
+
+ZSH = shutil.which("zsh")
+TERMINAL = Path(__file__).resolve().parents[1] / "desktop/terminal"
+
+
+@unittest.skipUnless(ZSH and hasattr(termios, "tcsetwinsize"), "requires Zsh and Python 3.11+")
+class TerminalTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        shutil.copyfile(TERMINAL / "zshrc", self.home / ".zshrc")
+        fetch = self.home / "fastfetch"
+        fetch.write_text('#!/bin/sh\necho "fetch $*" >> "$HOME/calls"\n')
+        fetch.chmod(0o700)
+        (self.home / "probe").write_text('false\nprint -P -- "$PROMPT" > "$HOME/prompt"\n')
+
+    def launch(self, cols=80, rows=24, command=False, **env):
+        calls = self.home / "calls"
+        calls.write_text("")
+        master, slave = os.openpty()
+        try:
+            termios.tcsetwinsize(slave, (rows, cols))
+            args = ["-dic", "true"] if command else ["-di", str(self.home / "probe")]
+            subprocess.run(
+                [ZSH, *args], cwd=TERMINAL, stdin=slave, stdout=slave, timeout=10, check=True,
+                env={"HOME": str(self.home), "PATH": f"{self.home}:{os.environ['PATH']}",
+                     "LANG": "C.UTF-8", "TERM": "xterm-256color", **env},
+            )
+        finally:
+            os.close(slave)
+            os.close(master)
+        return calls.read_text().strip()
+
+    def test_summary_only_at_a_fresh_graphical_prompt(self):
+        self.assertEqual(self.launch(KITTY_WINDOW_ID="1"), "fetch")
+        self.assertEqual(self.launch(KONSOLE_VERSION="250400"), "fetch")
+        self.assertEqual(self.launch(KITTY_WINDOW_ID="1", ZACKOS_FETCH_SHOWN="1"), "")
+        self.assertEqual(self.launch(KITTY_WINDOW_ID="1", command=True), "")
+        self.assertEqual(self.launch(), "")
+
+    def test_tiled_windows(self):
+        for cols, rows in ((48, 24), (90, 12)):
+            self.assertIn("--logo none", self.launch(cols, rows, KITTY_WINDOW_ID="1"))
+        self.assertEqual(self.launch(32, 24, KITTY_WINDOW_ID="1"), "")
+        self.assertEqual(self.launch(80, 7, KITTY_WINDOW_ID="1"), "")
+
+    def test_long_directory_leaves_room_for_input_and_shows_failure(self):
+        self.launch(cols=40)
+        prompt = re.sub(r"\x1b\[[0-9;]*m", "", (self.home / "prompt").read_text()).strip()
+        self.assertIn("terminal [1]", prompt)
+        self.assertLessEqual(len(prompt), 30)
+
+
+if __name__ == "__main__":
+    unittest.main()

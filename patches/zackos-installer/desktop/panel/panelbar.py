@@ -7,8 +7,10 @@ import math
 from gi.repository import Gdk, GdkX11, Gtk, Pango
 from Xlib import Xatom
 
-HEIGHT = 48
+HEIGHT = 42
 SPACES = ("desk", "web", "code", "files", "media")
+NUMBER_WIDTH = 32
+LIVE = "zackos.live=1" in Path("/proc/cmdline").read_text().split()
 
 
 def styled(widget, name):
@@ -46,7 +48,28 @@ class Glyph(Gtk.DrawingArea):
         cr.set_line_width(1.8)
         cr.set_line_cap(1)
         cr.set_line_join(1)
-        if self.name == "grid":
+        if self.name == "zackos":
+            # The folded Z from branding/zackos.svg, sized for the panel.
+            cr.set_source_rgb(.39, .73, .62)
+            cr.move_to(8, 12)
+            cr.line_to(15, 12)
+            cr.line_to(8, 19)
+            cr.line_to(3, 19)
+            cr.fill()
+            cr.set_source_rgb(.85, 1, .38)
+            cr.move_to(5, 3)
+            cr.line_to(24, 3)
+            cr.line_to(15, 12)
+            cr.line_to(8, 12)
+            cr.line_to(13, 7)
+            cr.line_to(1, 7)
+            cr.fill()
+            cr.move_to(4, 17)
+            cr.line_to(22, 17)
+            cr.line_to(18, 21)
+            cr.line_to(0, 21)
+            cr.fill()
+        elif self.name == "grid":
             for x in (2, 13):
                 for y in (2, 13):
                     rounded(cr, x, y, 8, 8, 2)
@@ -101,10 +124,13 @@ class Motion:
         self.widget = widget
         self.tick = None
 
-    def run(self, duration, frame, finished=None):
+    def cancel(self):
         if self.tick is not None:
             self.widget.remove_tick_callback(self.tick)
             self.tick = None
+
+    def run(self, duration, frame, finished=None):
+        self.cancel()
         if not self.widget.get_settings().get_property("gtk-enable-animations"):
             frame(1.0)
             if finished:
@@ -125,46 +151,82 @@ class Motion:
         self.tick = self.widget.add_tick_callback(advance)
 
 
-class Workspaces(Gtk.Overlay):
-    def __init__(self, select, compact):
+class Workspaces(Gtk.ScrolledWindow):
+    def __init__(self, select, width):
         super().__init__()
-        self.select, self.compact = select, compact
+        self.select, self.compact = select, width < 760
         self.current = None
-        self.pill = (0, 0)
+        self.indicator = (0, 0)
         self.targets = {}
         self.buttons = {}
+        # Extra or renamed workspaces must not push the clock off screen.
+        self.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
+        # Show whole numeric buttons at both ends of a crowded workspace list.
+        budget = int(width * (.56 if self.compact else .42))
+        self.set_max_content_width(max(4, budget // NUMBER_WIDTH) * NUMBER_WIDTH)
+        self.set_propagate_natural_width(True)
+        self.connect("scroll-event", self.scroll_spaces)
+        self.viewport_size = None
+        self.get_hadjustment().connect("changed", self.viewport_changed)
+        overlay = Gtk.Overlay()
+        self.add(overlay)
         self.canvas = Gtk.DrawingArea()
         self.canvas.connect("draw", self.paint)
-        self.add(self.canvas)
+        overlay.add(self.canvas)
         self.row = Gtk.Box()
-        self.add_overlay(self.row)
+        overlay.add_overlay(self.row)
         self.motion = Motion(self.canvas)
         self.set_valign(Gtk.Align.CENTER)
 
+    def scroll_spaces(self, _widget, event):
+        if event.direction == Gdk.ScrollDirection.SMOOTH:
+            amount = event.delta_x or event.delta_y
+        else:
+            amount = -1 if event.direction in (Gdk.ScrollDirection.UP, Gdk.ScrollDirection.LEFT) else 1
+        adj = self.get_hadjustment()
+        adj.set_value(adj.get_value() + NUMBER_WIDTH * amount)
+        return True
+
+    def viewport_changed(self, adjustment):
+        size = (adjustment.get_upper(), adjustment.get_page_size())
+        if size != self.viewport_size:
+            self.viewport_size = size
+            self.reveal_current(adjustment)
+
+    def reveal_current(self, adjustment):
+        if self.current in self.targets:
+            x, width = self.targets[self.current]
+            adjustment.clamp_page(x, x + width)
+
     def update(self, names, active, urgent):
         if list(self.targets) != list(names):
+            self.motion.cancel()
+            self.indicator = (0, 0)
             for button in self.row.get_children():
                 button.destroy()
             self.targets.clear()
             self.buttons.clear()
+            compact = self.compact or len(names) * 56 > self.get_max_content_width()
             x = 0
             for name in names:
                 num, sep, title = name.partition(":")
-                text = (num if self.compact else title.capitalize()) if sep else name
+                text = (num if compact else title.capitalize()) if sep and num.isdigit() else name
                 button = styled(Gtk.Button(label=text), "workspace")
                 button.set_can_focus(False)
-                button.set_tooltip_text(name)
+                shortcut = f"  ·  Super+{num}" if num in ("1", "2", "3", "4", "5") else ""
+                button.set_tooltip_text(name + shortcut)
                 button.get_accessible().set_name("Workspace " + name)
                 button.connect("clicked", lambda _button, ws=name: self.select(ws))
-                width = max(33 if self.compact else 47,
-                            min(128, button.create_pango_layout(text).get_pixel_size()[0] + 21))
+                size = button.create_pango_layout(text).get_pixel_size()[0]
+                width = max(NUMBER_WIDTH if compact else 56, min(128, size + (12 if compact else 20)))
                 button.get_child().set_ellipsize(Pango.EllipsizeMode.END)
-                button.set_size_request(width, 30)
+                button.set_size_request(width, HEIGHT - 2)
                 self.row.pack_start(button, False, False, 0)
                 self.buttons[name] = button
                 self.targets[name] = (x, width)
                 x += width
-            self.canvas.set_size_request(x, 30)
+            self.canvas.set_size_request(x, HEIGHT - 2)
+            self.set_min_content_width(min(x, self.get_max_content_width()))
             self.row.show_all()
             self.current = None
         for name, button in self.buttons.items():
@@ -173,32 +235,27 @@ class Workspaces(Gtk.Overlay):
             (ctx.add_class if name in urgent else ctx.remove_class)("urgent")
         if active == self.current:
             return
-        start = self.pill
+        start = self.indicator
         target = self.targets.get(active, (0, 0))
         old, self.current = self.current, active
+        self.reveal_current(self.get_hadjustment())
 
         def move(fraction):
-            self.pill = tuple(a + (b-a)*fraction for a, b in zip(start, target))
+            self.indicator = tuple(a + (b-a)*fraction for a, b in zip(start, target))
             self.canvas.queue_draw()
 
         if old is None or not self.canvas.get_mapped():
+            self.motion.cancel()
             move(1)
         else:
-            self.motion.run(230, move)
+            self.motion.run(160, move)
 
     def paint(self, area, cr):
-        w, h = area.get_allocated_width(), area.get_allocated_height()
-        rounded(cr, 0, 0, w, h, 10)
-        cr.set_source_rgb(.105, .151, .164)
-        cr.fill()
-        x, width = self.pill
-        if width > 5:
-            rounded(cr, x+2, 2, width-4, h-4, 8)
-            cr.set_source_rgb(.208, .284, .253)
-            cr.fill_preserve()
-            cr.set_source_rgba(.57, .78, .63, .24)
-            cr.set_line_width(1)
-            cr.stroke()
+        x, width = self.indicator
+        if width > 16:
+            cr.rectangle(round(x) + 8, area.get_allocated_height() - 2, round(width) - 16, 2)
+            cr.set_source_rgb(.85, 1, .38)
+            cr.fill()
 
 
 class LoadChart(Gtk.DrawingArea):
@@ -231,21 +288,26 @@ class SystemStats:
     def __init__(self):
         self.previous = None
 
-    def read(self):
+    def read(self, include_memory=True):
         with Path("/proc/stat").open() as stat:
             ticks = [int(x) for x in stat.readline().split()[1:9]]
         total, idle = sum(ticks), sum(ticks[3:5])
         load = 0
         if self.previous:
             delta = total - self.previous[0]
-            if delta:
-                load = 1 - (idle-self.previous[1])/delta
+            if delta > 0:
+                load = max(0, min(1, 1 - (idle-self.previous[1])/delta))
         self.previous = (total, idle)
+        if not include_memory:
+            return load, None
         info = {}
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            key, value = line.split(":", 1)
-            if key in ("MemTotal", "MemAvailable"):
-                info[key] = int(value.split()[0])
+        with Path("/proc/meminfo").open() as meminfo:
+            for line in meminfo:
+                key, _, value = line.partition(":")
+                if key in ("MemTotal", "MemAvailable"):
+                    info[key] = int(value.split()[0])
+                    if len(info) == 2:
+                        break
         return load, (info["MemTotal"]-info["MemAvailable"])/1048576
 
 
@@ -267,6 +329,10 @@ class Panel(Gtk.Window):
         self.set_size_request(width, HEIGHT)
         self.move(x, y)
         self.stick()
+        # The launcher's seat grab passes clicks on our own windows through.
+        # Buttons handle their own presses. A click on the bar itself dismisses it.
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("button-press-event", lambda _bar, _event: controller.launcher.close_menu())
 
         def set_strut(window):
             display = controller.x11
@@ -280,59 +346,94 @@ class Panel(Gtk.Window):
             display.sync()
 
         self.connect("realize", set_strut)
-        bar = styled(Gtk.Box(spacing=12 if width >= 800 else 5), "panel")
-        self.add(bar)
+        self.stack = styled(Gtk.Stack(homogeneous=False), "panel")
+        self.add(self.stack)
+        bar = Gtk.Box(spacing=14 if width >= 800 else 6)
+        self.stack.add_named(bar, "normal")
+        self.mode = label("", "mode")
+        self.mode.set_ellipsize(Pango.EllipsizeMode.END)
+        self.stack.add_named(self.mode, "mode")
         self.apps = styled(Gtk.Button(), "apps")
         self.apps.set_valign(Gtk.Align.CENTER)
         self.apps.set_can_focus(False)
         self.apps.set_tooltip_text("Applications (Super+D)")
         self.apps.get_accessible().set_name("Open applications")
         contents = Gtk.Box(spacing=7)
-        contents.add(Glyph("grid", 15))
+        contents.add(Glyph("zackos", 22))
         if width >= 500:
             contents.add(Gtk.Label(label="Apps"))
         self.apps.add(contents)
         self.apps.connect("clicked", lambda _btn: controller.toggle_launcher(self))
         bar.pack_start(self.apps, False, False, 0)
-        self.spaces = Workspaces(controller.switch_workspace, width < 740)
+        self.spaces = Workspaces(controller.switch_workspace, width)
         bar.pack_start(self.spaces, False, False, 0)
-        self.mode = label("", "mode")
-        self.mode.set_no_show_all(True)
-        self.mode.set_ellipsize(Pango.EllipsizeMode.END)
-        self.mode.set_max_width_chars(25)
-        bar.pack_start(self.mode, False, False, 0)
 
         self.focus_title = label("", "focus-title")
         self.focus_title.set_ellipsize(Pango.EllipsizeMode.END)
         self.focus_title.set_single_line_mode(True)
         self.focus_title.set_max_width_chars(32)
         bar.pack_start(self.focus_title, True, True, 0)
-        self.cpu, self.mem = label("0%", "meter-value"), label("", "meter-value")
-        self.cpu.set_width_chars(4)
-        self.cpu.set_xalign(1)
-        self.chart = LoadChart()
+        self.chart = self.mem = self.date = None
         if width >= 720:
-            meters = styled(Gtk.Box(spacing=8), "metrics")
+            self.cpu = label("0%", "meter-value")
+            self.cpu.set_width_chars(4)
+            self.cpu.set_xalign(1)
+            self.chart = LoadChart()
+            meters = Gtk.Box(spacing=6)
             meters.set_valign(Gtk.Align.CENTER)
             meters.pack_start(label("CPU", "meter-label"), False, False, 0)
             meters.pack_start(self.chart, False, False, 0)
             meters.pack_start(self.cpu, False, False, 0)
             if width >= 865:
+                self.mem = label("", "meter-value")
                 meters.add(styled(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), "rule"))
                 meters.add(label("MEM", "meter-label"))
                 meters.add(self.mem)
             bar.pack_start(meters, False, False, 0)
-        self.date, self.clock = label("", "date"), label("", "clock")
         if width >= 1020:
+            self.date = label("", "date")
             bar.pack_start(self.date, False, False, 0)
+        self.clock = label("", "clock")
         bar.pack_start(self.clock, False, False, 0)
 
+    def set_mode(self, mode):
+        if mode == "default":
+            self.stack.set_visible_child_name("normal")
+            return
+        compact = self.bounds[2] < 520
+        if mode == "power":
+            actions = [("L", "Lock")] if not LIVE and Path("/etc/pam.d/i3lock").is_file() else []
+            exit_label = "Reload desktop" if LIVE else "Log out"
+            actions.extend((("R", "Restart"), ("P", "Off" if compact else "Power off"),
+                            ("E", "Exit" if compact else exit_label), ("Esc", "" if compact else "Cancel")))
+        elif mode == "resize":
+            actions = (("← ↓ ↑ →", "Resize"), ("Esc" if compact else "Enter or Esc", "Done"))
+        else:
+            actions = ()
+        if actions:
+            gap = "   " if compact else "       "
+            self.mode.set_markup(gap.join(f'<span foreground="#d8ff62">{key}</span> {action}'
+                                          for key, action in actions))
+        else:
+            self.mode.set_text(mode)
+        self.stack.set_visible_child_name("mode")
+
+    def set_focus_title(self, title):
+        if self.bounds[2] >= 420 and self.focus_title.get_text() != title:
+            self.focus_title.set_text(title)
+            self.focus_title.set_tooltip_text(title or None)
+
     def update_stats(self, load, memory):
-        self.chart.history.append(load)
-        self.chart.queue_draw()
-        self.cpu.set_text(f"{load:.0%}")
-        self.mem.set_text(f"{memory:.1f} GiB")
+        if self.chart:
+            self.chart.history.append(load)
+            self.chart.queue_draw()
+            self.cpu.set_text(f"{load:.0%}")
+        if self.mem:
+            self.mem.set_text(f"{memory:.1f} GiB")
         now = datetime.now()
-        self.clock.set_text(now.strftime("%H:%M"))
-        self.clock.set_tooltip_text(now.strftime("%A, %d %B %Y"))
-        self.date.set_text(now.strftime("%a, %b %d"))
+        time = now.strftime("%H:%M")
+        if self.clock.get_text() != time:
+            self.clock.set_text(time)
+            self.clock.set_tooltip_text(now.strftime("%A, %d %B %Y"))
+            if self.date:
+                self.date.set_text(now.strftime("%a, %b %d"))

@@ -1,50 +1,65 @@
+@define-color placeholder_text_color #a8bcb7;
+
 #panel_window, #menubar, #menubar > menuitem {
-    background: #101b20;
+    background: #132329;
     color: #cedbd5;
     border: 0;
-    font-family: Inter, sans-serif;
 }
-#menubar { padding: 3px 15px; }
-#clock_menuitem { font-weight: 600; }
-#login_window {
-    background-color: #17272c;
+#menubar { padding: 0 12px; }
+#clock_menuitem { padding-right: 12px; }
+#a11y_menuitem { min-width: 24px; min-height: 26px; }
+#a11y_menuitem:hover, #a11y_menuitem:selected {
+    background: #314c49;
     color: #f4f6ec;
-    border: 1px solid #46645e;
-    border-radius: 12px;
-    box-shadow: none;
 }
-#login_box { padding: 5px 7px 2px; }
-#content_frame, #buttonbox_frame, #user_image_border, #user_image_border > border {
+
+#login_window, #content_frame, #buttonbox_frame,
+#user_image_border, #user_image_border > border {
     background: transparent;
     border: 0;
     box-shadow: none;
 }
 #user_combobox button, #prompt_entry, #login_button, #cancel_button {
     border-radius: 6px;
-    min-height: 30px;
+    min-height: 32px;
+    padding: 4px 12px;
     color: #f4f6ec;
     box-shadow: none;
     text-shadow: none;
 }
+#user_combobox button { margin-bottom: 6px; }
 #user_combobox button, #prompt_entry {
-    background: #101b20;
-    border: 1px solid #526d66;
-    padding: 3px 10px;
-    min-width: 130px;
+    background: #132329;
+    border: 1px solid #739189;
 }
-#prompt_entry:focus { border-color: #cfee74; }
+/* Size the main action with the prompt, leaving room when Cancel appears. */
+#prompt_entry, #login_button:only-child { min-width: calc(6em + 180px); }
+#prompt_entry { caret-color: #f4f6ec; }
+#cancel_button { background: #243a3c; border: 1px solid #739189; }
+#user_combobox button:hover, #cancel_button:hover { background: #314c49; }
+#user_combobox button:focus, #prompt_entry:focus, #cancel_button:focus {
+    border-color: #d8ff62;
+    box-shadow: inset 0 0 0 1px #d8ff62;
+}
 #login_button {
     background: #d8ff62;
     color: #172122;
     font-weight: bold;
     border: 1px solid #d8ff62;
-    padding: 2px 17px;
 }
-#login_button:hover, #login_button:focus { background: #e6ff9e; }
-#cancel_button { background: #243a3c; border: 1px solid #46645e; }
+#login_button:hover { background: #e6ff9e; }
+#login_button:focus { box-shadow: inset 0 0 0 2px #172122; }
+#login_button:active { background: #bade54; }
+#login_button:disabled {
+    background: #243a3c;
+    border-color: #739189;
+    color: #a8bcb7;
+}
+
+#greeter_infobar { margin: 0 24px 12px; }
 #greeter_infobar, #greeter_infobar revealer > box {
     background: #3b2b2d;
-    color: #ffd9c8;
     border: 0;
+    border-radius: 6px;
 }
 #greeter_infobar label { color: #ffe3d8; }

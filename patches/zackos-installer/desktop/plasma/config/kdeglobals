@@ -1,6 +1,14 @@
 [KDE]
 LookAndFeelPackage=org.zackos.orbit.desktop
+AnimationDurationFactor=0.75
 
 [General]
 font=Inter,10,-1,5,50,0,0,0,0,0
 fixed=DejaVu Sans Mono,10,-1,7,50,0,0,0,1,0
+menuFont=Inter,10,-1,5,50,0,0,0,0,0
+smallestReadableFont=Inter,9,-1,5,50,0,0,0,0,0
+taskbarFont=Inter,10,-1,5,50,0,0,0,0,0
+toolBarFont=Inter,10,-1,5,50,0,0,0,0,0
+
+[WM]
+activeFont=Inter,10,-1,5,63,0,0,0,0,0
