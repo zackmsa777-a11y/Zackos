@@ -11,4 +11,7 @@ mount -t tmpfs tmpfs /run 2>/dev/null || true
 mount -a 2>/dev/null || true
 /usr/sbin/ip link set dev lo up
 hostname -F /etc/hostname 2>/dev/null || true
+case " $(cat /proc/cmdline) " in
+    *" single "*) /sbin/sulogin /dev/console ;;
+esac
 exit 0

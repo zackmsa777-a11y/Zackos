@@ -1,57 +1,58 @@
 #!/bin/sh
 # ZackOS live init: Debian-style labeled persistence, ZackOS-owned boot flow.
-# The live system never auto-formats or mounts an arbitrary install disk.
+# Probe boot media read-only. Only an opted-in persistence volume is writable.
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 
-mount -t proc proc /proc
-mount -t sysfs sysfs /sys
-mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev
-
 log() { echo "[ZackOS live] $*"; }
-
-mkdir -p /mnt/cdrom /mnt/squash /mnt/persist /mnt/overlay /newroot
-CDDEV=""
-
-# Find the read-only ISO by content, not by unstable device name.
-# CD/DVD controllers (real hardware and some QEMU/hypervisor AHCI/IDE
-# configs) can take longer than a single fixed sleep to register in
-# /sys/block - a one-shot scan after `sleep 1` races that and can find
-# nothing yet, dropping to a rescue shell even though the media is fine
-# and shows up moments later. Retry the whole scan for up to ~10s instead
-# of a single pass, giving slower hardware/controllers time to enumerate.
-attempt=0
-while [ -z "$CDDEV" ] && [ "$attempt" -lt 10 ]; do
-    attempt=$((attempt + 1))
-    for n in /sys/block/*; do
-        base=$(basename "$n")
-        case "$base" in loop*|ram*) continue ;; esac
-        for dev in "/dev/$base" /dev/"$base"[0-9]*; do
-            [ -b "$dev" ] || continue
-            umount /mnt/cdrom 2>/dev/null || true
-            if mount -t iso9660 -o ro "$dev" /mnt/cdrom 2>/dev/null || mount -o ro "$dev" /mnt/cdrom 2>/dev/null; then
-                if [ -f /mnt/cdrom/squash.img ]; then
-                    CDDEV="$dev"
-                    break 2
-                fi
-                umount /mnt/cdrom 2>/dev/null || true
-            fi
-        done
-    done
-    [ -n "$CDDEV" ] && break
-    sleep 1
-done
-
-if [ -z "$CDDEV" ]; then
-    log "No boot media containing squash.img was found."
-    ls -la /dev/sd* /dev/vd* /dev/nvme* /dev/sr* 2>/dev/null || true
-    exec /bin/sh
-fi
-log "Boot media: $CDDEV"
-
-mount -t squashfs -o loop,ro /mnt/cdrom/squash.img /mnt/squash || {
-    log "Could not mount squash.img"
+rescue() {
+    log "$*"
+    log "Starting the recovery shell."
     exec /bin/sh
 }
+
+mount -t proc proc /proc || rescue "Cannot read the boot settings."
+mount -t sysfs sysfs /sys || rescue "Cannot enumerate storage devices."
+mount -t devtmpfs devtmpfs /dev || rescue "Cannot access storage devices."
+cmdline=" $(cat /proc/cmdline) "
+
+mkdir -p /mnt/cdrom /mnt/squash /mnt/persist /mnt/overlay /newroot
+
+# sysfs lists whole disks and partitions (including nvme0n1p1) separately.
+# Run the probe in this shell so it can keep the first successful mount.
+scan_devices() {
+    for node in /sys/class/block/*; do
+        case "$node" in */loop*|*/ram*|*/zram*) continue ;; esac
+        dev=/dev/${node##*/}
+        [ -b "$dev" ] && "$@" "$dev" && return 0
+    done
+    return 1
+}
+
+try_media() {
+    mount -t "$1" -o "$2" "$3" /mnt/cdrom 2>/dev/null || return 1
+    if [ -f /mnt/cdrom/squash.img ]; then
+        if mount -t squashfs -o loop,ro /mnt/cdrom/squash.img /mnt/squash; then
+            CDDEV="$3"
+            return 0
+        fi
+        log "Could not read squash.img on $3."
+    fi
+    umount /mnt/cdrom || rescue "Could not release $3."
+    return 1
+}
+
+# Check the ISO first, then extracted USB media. Even a read-only ext4
+# mount can replay a journal unless noload is set. Retry slow controllers.
+attempt=0
+until scan_devices try_media iso9660 ro ||
+      scan_devices try_media vfat ro ||
+      scan_devices try_media ext4 ro,noload; do
+    [ "$attempt" -lt 10 ] || rescue "No readable squash.img found. Check the ZackOS USB drive or DVD."
+    [ "$attempt" -ne 0 ] || log "Waiting for the ZackOS USB drive or DVD..."
+    sleep 1
+    attempt=$((attempt + 1))
+done
+log "Boot media: $CDDEV"
 
 # Debian-style persistence: only a filesystem explicitly labeled ZACKPERSIST
 # and containing persistence.conf is eligible. A blank target disk is never
@@ -67,36 +68,40 @@ probe_label() {
     fi
 }
 
+try_persistence() {
+    [ "$1" != "$CDDEV" ] || return 1
+    [ "$(probe_label "$1")" = ZACKPERSIST ] || return 1
+    mount -t ext4 -o ro,noload "$1" /mnt/persist 2>/dev/null || return 1
+    if [ ! -f /mnt/persist/persistence.conf ] || [ -L /mnt/persist/persistence.conf ]; then
+        umount /mnt/persist || rescue "Could not release $1."
+        return 1
+    fi
+    umount /mnt/persist || rescue "Could not release $1."
+    mount -t ext4 -o rw "$1" /mnt/persist || return 1
+    PERSISTDEV="$1"
+}
+
 PERSISTDEV=""
-# Make host block devices visible to the squashfs userspace blkid probe.
-mkdir -p /mnt/squash/dev
-mount --bind /dev /mnt/squash/dev 2>/dev/null || true
-for n in /sys/block/*; do
-    base=$(basename "$n")
-    case "$base" in loop*|ram*) continue ;; esac
-    for dev in "/dev/$base" /dev/"$base"[0-9]*; do
-        [ -b "$dev" ] || continue
-        [ "$dev" = "$CDDEV" ] && continue
-        label=$(probe_label "$dev" || true)
-        [ "$label" = "ZACKPERSIST" ] || continue
-        if mount -t ext4 -o rw "$dev" /mnt/persist 2>/dev/null; then
-            if [ -f /mnt/persist/persistence.conf ]; then
-                PERSISTDEV="$dev"
-                break 2
-            fi
-            umount /mnt/persist 2>/dev/null || true
-        fi
-    done
-done
+case "$cmdline" in
+    *" zackos.persistence=0 "*) ;;
+    *)
+        # Make devices visible to blkid inside the read-only base image.
+        if command -v blkid >/dev/null 2>&1; then
+            scan_devices try_persistence
+        elif mount --bind /dev /mnt/squash/dev; then
+            scan_devices try_persistence
+            umount /mnt/squash/dev || rescue "Cannot release the device directory."
+        fi ;;
+esac
 
 if [ -n "$PERSISTDEV" ]; then
     log "Persistence: $PERSISTDEV (LABEL=ZACKPERSIST)"
-    mkdir -p /mnt/persist/upper /mnt/persist/work
+    mkdir -p /mnt/persist/upper /mnt/persist/work || rescue "Cannot prepare $PERSISTDEV. Try compatibility mode."
     UPPERDIR=/mnt/persist/upper
     WORKDIR=/mnt/persist/work
 else
-    log "Persistence: RAM only (create an ext4 disk labeled ZACKPERSIST to enable it)"
-    mount -t tmpfs -o size=1024M tmpfs /mnt/overlay
+    log "Live changes stay in RAM until shutdown."
+    mount -t tmpfs -o size=1024M tmpfs /mnt/overlay || rescue "Cannot allocate storage for live changes."
     mkdir -p /mnt/overlay/upper /mnt/overlay/work
     UPPERDIR=/mnt/overlay/upper
     WORKDIR=/mnt/overlay/work
@@ -105,48 +110,49 @@ fi
 LOWER=/mnt/squash
 if [ -f /mnt/cdrom/desktop.img ]; then
     mkdir -p /mnt/desktop
-    mount -t squashfs -o loop,ro /mnt/cdrom/desktop.img /mnt/desktop || {
-        log "Could not mount the live desktop image"; exec /bin/sh
-    }
-    LOWER=/mnt/desktop:/mnt/squash
+    if mount -t squashfs -o loop,ro /mnt/cdrom/desktop.img /mnt/desktop; then
+        LOWER=/mnt/desktop:/mnt/squash
+    else
+        log "Cannot read the desktop image. Continuing with the text installer."
+    fi
 fi
-umount /mnt/squash/dev 2>/dev/null || true
-mount -t overlay overlay -o "lowerdir=$LOWER,upperdir=$UPPERDIR,workdir=$WORKDIR" /newroot || {
-    log "Overlay mount failed"
-    exec /bin/sh
-}
+mount -t overlay overlay -o "lowerdir=$LOWER,upperdir=$UPPERDIR,workdir=$WORKDIR" /newroot ||
+    rescue "Cannot prepare the live system. Try compatibility mode to skip saved changes."
 
 # The live root must not try to mount the persistence or target disk as /
 if [ -f /newroot/etc/fstab ]; then
-    sed -i 's#^/dev/sda\([[:space:]]\).*#overlay\1/\1overlay\1defaults\1\10\10#' /newroot/etc/fstab
+    sed -i 's|^[[:space:]]*[^#[:space:]][^[:space:]]*[[:space:]][[:space:]]*/[[:space:]].*|overlay / overlay defaults 0 0|' \
+        /newroot/etc/fstab || rescue "Cannot prepare the live filesystem table."
 fi
 touch /newroot/fastboot
 mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/mnt/cdrom /newroot/mnt/persist
 if [ -n "$PERSISTDEV" ]; then
-    mount --bind /mnt/persist /newroot/mnt/persist 2>/dev/null || true
+    mount --bind /mnt/persist /newroot/mnt/persist || rescue "Cannot expose saved changes to the live system."
 fi
 # Installer-only rebuilds carry the checkout in the last initramfs archive.
 if [ -d /zackinstaller ]; then
     dst=/newroot/usr/local/lib/zackos-installer
-    mkdir -p "$dst" /newroot/usr/local/bin &&
-        cp -R /zackinstaller/. "$dst/" &&
-        cp /zackinstaller/zackinstall /newroot/usr/local/bin/ &&
-        chmod 755 /newroot/usr/local/bin/zackinstall || exec /bin/sh
+    {
+        mkdir -p "$dst" /newroot/usr/local/bin &&
+            cp -R /zackinstaller/. "$dst/" &&
+            cp /zackinstaller/zackinstall /newroot/usr/local/bin/ &&
+            chmod 755 /newroot/usr/local/bin/zackinstall
+    } || rescue "Cannot prepare the installer. Check the boot media and available storage."
 fi
 # The installer copies the original media, including when persistence is enabled.
 mkdir -p /newroot/mnt/zackos-base
-mount --bind /mnt/squash /newroot/mnt/zackos-base || exec /bin/sh
-mount --bind /mnt/cdrom /newroot/mnt/cdrom || exec /bin/sh
+mount --bind /mnt/squash /newroot/mnt/zackos-base || rescue "Cannot expose the base image to the installer."
+mount --bind /mnt/cdrom /newroot/mnt/cdrom || rescue "Cannot expose the boot media to the installer."
 if [ -d /mnt/desktop/nix/store ]; then
     mkdir -p /newroot/mnt/zackos-desktop
-    mount --bind /mnt/desktop /newroot/mnt/zackos-desktop || exec /bin/sh
+    mount --bind /mnt/desktop /newroot/mnt/zackos-desktop || rescue "Cannot expose the desktop packages to the installer."
 fi
 # Replace our own entries when booting the same persistence volume again.
-sed -i -e '/^zl[pxb]:/d' -e '/^z[pa]:/d' /newroot/etc/inittab
-case " $(cat /proc/cmdline) " in
+sed -i -e '/^zl[pxb]:/d' -e '/^z[pa]:/d' /newroot/etc/inittab || rescue "Cannot prepare live services."
+case "$cmdline" in
     *" zackos.desktop=1 "*)
-        if [ -f /newroot/usr/local/share/zackos-media/profile ]; then
-            cat >> /newroot/etc/inittab <<'SERVICES'
+        if [ -f /mnt/desktop/usr/local/share/zackos-media/profile ]; then
+            cat >> /newroot/etc/inittab <<'SERVICES' || rescue "Cannot enable the live desktop."
 zlp:2345:wait:/usr/bin/python3 /usr/local/lib/zackos-installer/live/session.py
 zlb:2345:respawn:/usr/bin/python3 /usr/local/lib/zackos-installer/live/backend.py
 zlx:2345:respawn:/usr/local/lib/zackos-installer/desktop/zackos-display --live

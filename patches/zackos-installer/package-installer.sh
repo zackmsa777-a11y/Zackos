@@ -1,20 +1,29 @@
 #!/bin/sh
 # Stage one complete installer payload for both ISO builders.
 set -eu
-src=$(cd "$(dirname "$0")" && pwd)
+src=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 dst=${1:?installer payload directory}
-mkdir -p "$dst/providers" "$dst/boot"
-cp "$src"/core.py "$src"/zackinstall.py "$src"/zackinstall "$dst/"
-cp "$src"/providers/*.py "$dst/providers/"
-mkdir -p "$dst/live"
-cp "$src"/live/*.py "$src"/live/*.css "$src"/live/*.desktop "$dst/live/"
-mkdir -p "$dst/power"
-cp "$src/power/zackos-power" "$dst/power/"
-# The live init overlays this payload onto an existing copy with BusyBox cp.
-# Materialize shared artwork so repeated boots can safely overwrite each file.
-cp -RL "$src/branding" "$src/desktop" "$dst/"
-cp "$src/boot/installed-init" "$src/boot/splash-done" "$src/boot/runit-stage1" "$dst/boot/"
-"$src/boot/build-splash.sh" "$dst/boot/zack-splash"
-find "$dst" -type d -exec chmod 755 {} +
-find "$dst" -type f -exec chmod 644 {} +
-chmod 755 "$dst/power/zackos-power" "$dst/zackinstall" "$dst/desktop/zackos-display" "$dst/boot/"*
+parent=$(realpath -m -- "$(dirname -- "$dst")")
+mkdir -p -- "$parent"
+stage=$(mktemp -d -- "$parent/.zackinstaller.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+
+# Copy runtime files only, even after running the artwork generator or tests.
+# BusyBox overlays these files on every boot, so materialize the shared wallpaper.
+(
+    cd "$src"
+    cp -L --parents -t "$stage" \
+        accounts.py core.py zackinstall.py zackinstall providers/*.py live/*.py live/*.css live/*.desktop \
+        power/zackos-power boot/installed-init boot/splash-done boot/runit-stage1
+    find branding desktop \
+        \( -name '.*' -o -name __pycache__ \) -prune -o \
+        \( -type f -o -type l \) ! -name '*.py[co]' ! -name '*~' ! -name '*.bak' \
+        ! -path branding/render-artwork.py -exec cp -L --parents -t "$stage" -- {} +
+)
+"$src/boot/build-splash.sh" "$stage/boot/zack-splash"
+test -s "$stage/boot/zack-splash"
+find "$stage" -type d -exec chmod 755 {} +
+find "$stage" -type f -exec chmod 644 {} +
+chmod 755 "$stage/power/zackos-power" "$stage/zackinstall" "$stage/desktop/zackos-display" "$stage/boot/"*
+# Never merge a new installer with stale files or publish a failed splash build.
+mv -T -- "$stage" "$dst"

@@ -1,5 +1,4 @@
 """Prepare the temporary graphical account before SysV starts its X session."""
-import os
 from pathlib import Path
 import pwd
 import shutil
@@ -9,6 +8,40 @@ import sys
 PAYLOAD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PAYLOAD))
 import core
+
+
+def prepare_live_account():
+    try:
+        user = pwd.getpwnam("live")
+        mode = "x"  # Only create a missing config on persistent media.
+    except KeyError:
+        subprocess.run(["/usr/sbin/useradd", "-m", "-s", core.DESKTOP_SHELL, "live"], check=True)
+        user = pwd.getpwnam("live")
+        mode = "w"  # Replace the installed desktop defaults copied from /etc/skel.
+    if user.pw_uid < 1000 or user.pw_uid == 65534:
+        raise SystemExit("Invalid live account")
+    # The passwordless live account cannot unlock an i3lock session.
+    defaults = (PAYLOAD / "desktop/i3.conf").read_text().splitlines(keepends=True)
+    settings = "".join(line for line in defaults
+                       if not (line.lstrip().startswith("bindsym ") and "i3lock" in line))
+    settings += (
+        '\nfor_window [class="ZackInstaller"] floating enable, border pixel 0, move position center\n'
+        'exec --no-startup-id /usr/local/bin/zackos-install\n')
+    # Even the check for an existing config must run with the live user's permissions.
+    config = Path(user.pw_dir, ".config/i3/config")
+    writer = """
+from pathlib import Path
+import sys
+config = Path(sys.argv[1])
+config.parent.mkdir(parents=True, exist_ok=True)
+try:
+    with config.open(sys.argv[2]) as output:
+        output.write(sys.stdin.read())
+except FileExistsError:
+    pass
+"""
+    subprocess.run(["/usr/bin/python3", "-I", "-c", writer, str(config), mode],
+                   input=settings, text=True, user=user.pw_uid, group=user.pw_gid, extra_groups=[], check=True)
 
 
 def main():
@@ -24,25 +57,10 @@ def main():
     fonts = Path("/etc/fonts/conf.d/10-zackos-live.conf")
     fonts.parent.mkdir(parents=True, exist_ok=True)
     fonts.write_text('<fontconfig><dir>/nix/var/nix/profiles/default/share/fonts</dir></fontconfig>\n')
-    try:
-        user = pwd.getpwnam("live")
-    except KeyError:
-        subprocess.run(["/usr/sbin/useradd", "-m", "-s", core.DESKTOP_SHELL, "live"], check=True)
-        user = pwd.getpwnam("live")
-    if user.pw_uid < 1000 or user.pw_uid == 65534:
-        raise SystemExit("Invalid live account")
+    prepare_live_account()
     core.configure_power("sysvinit", "live", live=True)
     subprocess.run(["udevadm", "control", "--reload"], check=False)
     subprocess.run(["udevadm", "trigger", "--subsystem-match=drm"], check=False)
-    # Write user-owned configuration with that user's permissions on persistent media.
-    config = Path(user.pw_dir, ".config/i3/config")
-    settings = (PAYLOAD / "desktop/i3.conf").read_text() + (
-        '\nfor_window [class="ZackInstaller"] floating enable, border pixel 0, move position center\n'
-        'exec --no-startup-id /usr/local/bin/zackos-install\n')
-    subprocess.run(["/usr/bin/python3", "-I", "-c",
-                    "from pathlib import Path; import sys; p=Path(sys.argv[1]); "
-                    "p.parent.mkdir(parents=True,exist_ok=True); p.write_text(sys.stdin.read())", str(config)],
-                   input=settings, text=True, user=user.pw_uid, group=user.pw_gid, extra_groups=[], check=True)
     launcher = Path("/usr/local/bin/zackos-install")
     launcher.write_text('#!/bin/sh\nexec /usr/local/share/zackos-media/gtk-python '
                         '/usr/local/lib/zackos-installer/live/gui.py "$@"\n')

@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Interactive ZackInstaller for composing an LFS-based ZackOS profile."""
+"""Install ZackOS from the text console."""
 import argparse
+from dataclasses import replace
 import getpass
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
 sys.path.insert(0, "/usr/local/lib/zackos-installer")
+import accounts
 import core
 from providers.profile import InstallerProfile
-from providers.registry import PROVIDERS, provider_status, validate_profile
+from providers.registry import PROVIDERS, validate_profile
+
+PROFILE_FIELDS = ("libc", "package_manager", "init", "bootloader", "desktop")
+DESKTOP_LABELS = {"none": "Console only", "i3": "Tiling desktop (X11)", "plasma-x11": "KDE Plasma 6 (X11)"}
 
 
 def ask(prompt, default=None):
@@ -21,141 +25,180 @@ def ask(prompt, default=None):
 
 
 def choose(kind, default):
-    options = PROVIDERS[kind]
-    print(f"\nChoose {kind.replace('_', ' ')}:")
-    for index, provider in enumerate(options, 1):
-        print(f"  {index}) {provider.name:<12} [{provider.status}] — {provider.notes}")
-    raw = ask("Choice", default)
-    if raw.isdigit() and 1 <= int(raw) <= len(options):
-        return options[int(raw) - 1].name
-    names = {p.name for p in options}
-    if raw in names:
+    label = {"libc": "C library", "init": "Init system"}.get(kind, kind.replace("_", " ").capitalize())
+    # Keep the original numbers when hiding providers that cannot be installed.
+    options = {index: provider for index, provider in enumerate(PROVIDERS[kind], 1)
+               if provider.status in ("stable", "experimental")}
+    if len(options) == 1:
+        index, provider = next(iter(options.items()))
+        raw = ask(f"\n{label}  ({index} = {provider.name})", default)
+    else:
+        print(f"\n{label}")
+        for index, provider in options.items():
+            note = "Experimental" if provider.status == "experimental" else DESKTOP_LABELS.get(provider.name, "")
+            print(f"  {index}) {provider.name:<12} {note}".rstrip())
+        raw = ask("Choice", default)
+    if raw == "back" or any(provider.name == raw for provider in options.values()):
         return raw
-    raise ValueError(f"Invalid {kind} choice: {raw}")
+    if raw.isdecimal() and (number := int(raw)) in options:
+        return options[number].name
+    raise ValueError(f"{label} unavailable. Choose a listed name or number.")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--no-reboot", action="store_true", help="stay in the live system after installation")
-    args = parser.parse_args()
-    print("=" * 68)
-    print(" ZackInstaller — compose ZackOS from a common LFS foundation")
-    print(" No Debian/Void/Gentoo base is selected; only LFS providers are used.")
-    print(" Every command is shown before it runs. Ctrl-C aborts safely.")
-    print("=" * 68)
+def choose_profile(previous=None):
+    print("\n1 of 3   System")
+    print("Enter a number or name. Press Enter to keep the value in brackets.")
+    print("Use back at menus or the erase prompt. Ctrl+C cancels setup.")
+    values = (previous or InstallerProfile(init="runit")).to_dict()
+    step = len(PROFILE_FIELDS) - 1 if previous else 0
+    while step < len(PROFILE_FIELDS):
+        kind = PROFILE_FIELDS[step]
+        choice = choose(kind, values[kind])
+        if choice == "back":
+            step = max(0, step - 1)
+        else:
+            values[kind] = choice
+            step += 1
+    return InstallerProfile(**values)
 
-    try:
-        libc = choose("libc", "glibc")
-        package_manager = choose("package_manager", "nix")
-        init = choose("init", "runit")
-        bootloader = choose("bootloader", "grub")
-        desktop = choose("desktop", "i3")
-    except ValueError as exc:
-        print(f"Invalid profile: {exc}")
-        sys.exit(1)
 
-    while (desktop != "none" or init == "runit") and not core.bundled_desktop(InstallerProfile(desktop=desktop)):
+def prepare_profile(profile):
+    while True:
+        errors = validate_profile(profile, require_implemented=True)
+        if errors:
+            raise ValueError("\n".join(errors))
+        if (profile.desktop == "none" and profile.init == "sysvinit") or core.bundled_desktop(profile):
+            return profile
+        print("\nThis setup needs internet access. Checking the Nix package cache...")
         try:
             core.check_package_cache()
-            break
+            return profile
         except core.InstallError as exc:
             print(exc)
-            action = ask("Retry, configure proxy, install offline console, or abort? (retry/proxy/console/abort)", "abort")
+            print("Choose console for offline setup with SysVinit and no desktop.")
+            action = ask("Choose retry, proxy, console, back or abort", "abort")
             if action == "console":
-                desktop, init = "none", "sysvinit"
+                profile = replace(profile, desktop="none", init="sysvinit")
+            elif action == "back":
+                profile = choose_profile(profile)
             elif action == "proxy":
                 proxy = getpass.getpass("Proxy URL (hidden): ").strip()
                 os.environ.update(https_proxy=proxy, http_proxy=proxy)
             elif action != "retry":
-                return
+                return None
 
-    profile = InstallerProfile(
-        libc=libc,
-        package_manager=package_manager,
-        init=init,
-        bootloader=bootloader,
-        desktop=desktop,
-        persistence="overlay",
-    )
-    errors = validate_profile(profile, require_implemented=True)
-    print("\n--- ZackOS LFS profile ---")
-    for key, value in profile.to_dict().items():
-        print(f"{key:16} {value}")
-    if errors:
-        print("\nThis profile is recorded as a design target but is not installable yet:")
-        for error in errors:
-            print(f"  - {error}")
-        print("No disk has been modified. Implement its providers before selecting it.")
-        sys.exit(2)
 
-    disks = core.list_disks()
+def disk_label(disk):
+    return f'{disk["path"]}  {disk["bytes"] / 1024**3:.1f} GiB  {disk["model"]}'
+
+
+def choose_disk():
+    disks = core.disk_inventory()
     if not disks:
-        print("No installable disks found. Aborting.")
-        sys.exit(1)
+        raise core.InstallError("No available disks. Check that the destination is connected and unmounted.")
+    print("\n2 of 3   Destination")
+    choices = {str(i): disk for i, disk in enumerate(disks, 1)}
+    for i, disk in choices.items():
+        print(f"  {i}) {disk_label(disk)}")
+    raw = ask("Disk number or back to change the system", "1" if len(disks) == 1 else None)
+    if raw == "back":
+        return None
+    if raw not in choices:
+        raise core.InstallError(f"Choose a disk number from 1 to {len(disks)}.")
+    return choices[raw]
 
-    print("\nAvailable disks:")
-    for i, (dev, size, model) in enumerate(disks, 1):
-        label = ""
-        try:
-            import subprocess
-            label = subprocess.check_output(
-                ["blkid", "-s", "LABEL", "-o", "value", dev],
-                stderr=subprocess.DEVNULL,
-            ).decode().strip()
-        except Exception:
-            pass
-        suffix = f"  [{label} - DO NOT WIPE]" if label == "ZACKPERSIST" else ""
-        print(f"  {i}) {dev}  {size}  {model}{suffix}")
-    try:
-        disk = disks[int(ask("Select target disk number", "1")) - 1][0]
-    except (ValueError, IndexError):
-        print("Invalid selection. Aborting.")
-        sys.exit(1)
 
-    if not ask(f"Wipe {disk} and install ZackOS? This will DESTROY all data", "no").lower() in ("yes", "y"):
-        print("Aborted.")
-        sys.exit(0)
+def choose_destination(profile):
+    while True:
+        destination = choose_disk()
+        if destination is None:
+            return None
+        print(f"\n  Disk      {disk_label(destination)}")
+        print(f"  System    LFS  /  {profile.libc}  /  {profile.package_manager}"
+              f"  /  {profile.init}  /  {profile.bootloader}")
+        print(f"  Desktop   {profile.desktop}  /  {DESKTOP_LABELS[profile.desktop]}")
+        print("\nInstallation will erase every partition and all data on this disk.")
+        answer = ask(f'Erase {destination["path"]} and install ZackOS? (yes/no/back)', "no").lower()
+        if answer in ("yes", "y"):
+            return destination
+        if answer != "back":
+            print("Cancelled. No disk was changed.")
+            sys.exit(0)
 
+
+def read_password(account):
+    prompt = "Root password" if account == "root" else f"Password for {account}"
+    password = getpass.getpass(prompt + ": ")
+    accounts.check_password(password)
+    if password != getpass.getpass(f"Confirm {account} password: "):
+        raise ValueError(f"The passwords for {account} do not match.")
+    return password
+
+
+def read_accounts(profile):
+    print("\n3 of 3   Computer and accounts")
     hostname = ask("Hostname", "zackos")
-    root_password = getpass.getpass("Root password: ")
-    if root_password != getpass.getpass("Confirm root password: "):
-        print("Passwords do not match. Aborting.")
-        sys.exit(1)
-    if desktop == "i3":
-        username = ask("Desktop username for the sign-in screen", "zack")
-        if username in ("root", "lightdm") or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", username):
-            print("Choose a regular account name using lowercase letters, digits, _ or -.")
-            sys.exit(1)
-        user_password = getpass.getpass(f"Password for {username}: ")
-        if not user_password or user_password != getpass.getpass("Confirm desktop password: "):
-            print("Enter matching, nonempty desktop passwords.")
-            sys.exit(1)
+    accounts.check_hostname(hostname)
+    root_password = read_password("root")
+    if profile.desktop == "none":
+        username = ask("Regular username (press Enter to skip)")
+        if not username:
+            return hostname, root_password, None, None
     else:
-        username = ask("Create a normal user? (leave blank to skip)", "")
-        user_password = getpass.getpass(f"Password for {username}: ") if username else None
+        username = ask("Desktop username for the sign-in screen", "zack")
+    accounts.check_username(username, core.base_source())
+    print("Use your account password for sudo and the root password for su.")
+    return hostname, root_password, username, read_password(username)
 
-    print("\nProfile validated. Starting installation...")
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--no-reboot", action="store_true", help="stay in the live system after installing i3")
+    args = parser.parse_args()
+    print("=" * 68)
+    print(" Install ZackOS")
+    print(" Back up your files first. Erasing a disk cannot be undone.")
+    print("=" * 68)
+
+    profile = destination = None
+    try:
+        while destination is None:
+            profile = prepare_profile(choose_profile(profile))
+            if profile is None:
+                print("Cancelled. No disk was changed.")
+                return
+            destination = choose_destination(profile)
+        hostname, root_password, username, user_password = read_accounts(profile)
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled. No disk was changed.")
+        sys.exit(130)
+    except (ValueError, core.InstallError, OSError, subprocess.SubprocessError) as exc:
+        print(f"\n{exc}\nNo disk was changed.")
+        sys.exit(1)
+
+    print(f'\nInstalling ZackOS on {destination["path"]}. Keep the computer powered on.')
     try:
         core.full_install(
-            disk=disk,
+            disk=destination["path"],
+            identity=destination["identity"],
             hostname=hostname,
             root_password=root_password,
-            username=username or None,
+            username=username,
             user_password=user_password,
             profile=profile,
         )
-    except core.InstallError as exc:
+    except (core.InstallError, OSError, subprocess.SubprocessError) as exc:
         print(f"\nInstall FAILED: {exc}")
         sys.exit(1)
 
     live_media = "zackos.live=1" in Path("/proc/cmdline").read_text().split()
-    if desktop == "i3" and live_media and not args.no_reboot:
+    if profile.desktop == "i3" and live_media and not args.no_reboot:
         print(f"Restarting into ZackOS. Sign in as {username} to open i3.", flush=True)
         subprocess.run(["sync"], check=True)
         if subprocess.run(["/sbin/shutdown", "-r", "now"]).returncode:
             print("Automatic restart failed. Reboot into the installed disk.")
     else:
-        print("Boot the installed disk to finish setup.")
+        print(f'Boot from {destination["path"]} and sign in as {username or "root"}.')
 
 
 if __name__ == "__main__":

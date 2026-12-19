@@ -1,46 +1,67 @@
 * { font-family: Inter, "DejaVu Sans", sans-serif; }
-window, .shell { background: #f4f5ed; color: #182a25; }
-.shell { border: 1px solid #496159; }
-.rail { background: #142622; padding: 28px 15px 16px; }
-.brand { margin: 0 9px 40px; }
-.rail-step { color: #a8beb1; border-radius: 8px; padding: 10px 11px; font-size: 13px; font-weight: 600; }
-.rail-step.current { background: #2b4034; color: #e2ffae; }
-.rail-number { min-width: 23px; min-height: 23px; border: 1px solid #476357; border-radius: 12px; font-size: 11px; }
-.current .rail-number { background: #d8ff62; border-color: #d8ff62; color: #18271a; }
-.past .rail-number { color: #bcdda1; }
-.live-status { color: #ecf6d8; font-size: 12px; font-weight: 600; }
-.live-sub { color: #9db4a8; font-size: 11px; }
-.live-lamp { color: #c8ef80; font-size: 15px; }
-.body { padding: 23px 30px 14px; }
-.heading { font-size: 29px; font-weight: 700; color: #1c3029; }
-.lede { color: #506059; font-size: 14px; }
-.legend { color: #35473f; font-size: 12px; font-weight: 600; }
-.details { color: #5b6860; font-size: 12px; }
-.fact-box, .review-box { background: #e9eee3; border: 1px solid #d3dccd; border-radius: 9px; padding: 12px 16px; }
-.fact-value { color: #233c2e; font-size: 14px; font-weight: 600; }
-.fact-box separator { background: #cbd6c5; min-width: 1px; margin: 1px 15px; }
-.footer { border-top: 1px solid #d3dbce; padding: 13px 28px; }
+window, .shell, .body { background: #f7f8f3; color: #162c28; }
+.shell { border: 1px solid #394d4b; }
+.rail { background: #101a1f; }
+.brand { margin: 36px 28px 32px; }
+.rail-step { color: #adbfba; padding: 10px 30px; font-size: 10.5pt; font-weight: 500; }
+.rail-step.current { color: #e1ff8b; font-weight: 700; }
+.rail-number { min-width: 24px; min-height: 24px; border: 1px solid #4b625f; border-radius: 13px; font-size: 9pt; }
+.current .rail-number { background: #d8ff62; border-color: #d8ff62; color: #15241b; }
+.past .rail-number { color: #a5e0ce; border-color: #416955; }
+.body { padding: 36px 42px 24px; }
+.heading { font-size: 22.5pt; font-weight: 700; letter-spacing: -0.6px; color: #172e2b; }
+.lede { color: #4c605a; font-size: 11.25pt; }
+.legend, .disk-name { color: #233c35; font-size: 10.5pt; font-weight: 600; }
+.details { color: #4d625b; font-size: 9.75pt; }
+.fact-value { color: #1e3930; font-size: 10.5pt; font-weight: 600; }
+.footer { border-top: 1px solid #d9e0d7; padding: 16px 42px; }
 button { box-shadow: none; text-shadow: none; background-image: none; }
-button.primary, button.secondary, button.quiet { border-radius: 8px; padding: 7px 16px; min-height: 19px; font-size: 13px; font-weight: 600; }
-button.primary { background: #c6ed66; color: #203519; border: 1px solid #abc957; }
-button.primary:hover { background: #d6fa86; }
-button.primary:disabled { background: #dce3d4; color: #84917f; border-color: #d1d9c9; }
-button.secondary, button.quiet { color: #3e594b; border: 1px solid #c8d3c1; background: #f5f7f0; }
-button.quiet { background: transparent; border-color: transparent; }
-button.secondary:hover, button.quiet:hover { background: #e1e9da; }
-entry, combobox button { background: #fbfcf7; color: #20362c; border: 1px solid #b8c8b8; border-radius: 6px; padding: 5px 9px; min-height: 22px; box-shadow: none; }
-entry:focus { border-color: #5c885a; }
+button:focus, checkbutton:focus, .disk-list row:focus { outline: 2px solid #408464; outline-offset: -3px; }
+button.choice {
+    background: transparent; border: 0; border-top: 1px solid #d3dcd3;
+    border-radius: 0; color: #33624f; padding: 22px 12px;
+}
+button.choice:last-child { border-bottom: 1px solid #d3dcd3; }
+button.choice:hover { background: #e8efe4; }
+button.choice:active { background: #dceacf; }
+.choice-title { font-size: 13.5pt; font-weight: 700; color: #1b372f; }
+.choice .lede { font-size: 10.5pt; }
+button.primary, button.quiet { border-radius: 6px; padding: 7px 18px; min-height: 22px; font-size: 10.5pt; font-weight: 600; }
+button.primary { background: #d2f973; color: #162d1b; border: 1px solid #a2c653; }
+button.primary:hover { background: #dfff92; }
+button.destructive { background: #a33523; border-color: #8a2d1f; color: white; }
+button.destructive:hover { background: #8a2d1f; }
+button.destructive:focus { outline-color: white; }
+button.primary:disabled { background: #e2e8df; color: #66736b; border-color: #d1d9c9; }
+button.quiet { color: #285441; border: 1px solid #c4d0c3; background: transparent; }
+button.quiet:hover { background: #e1e9da; }
+.body button.quiet { padding: 4px 12px; min-height: 18px; font-size: 9.75pt; }
+entry, combobox button { caret-color: #172e2b; background: #fbfcf7; color: #20362c; border: 1px solid #758873; border-radius: 6px; padding: 5px 9px; min-height: 22px; box-shadow: none; }
+entry:focus { border-color: #327258; box-shadow: inset 0 0 0 1px #327258; }
 entry selection { background: #416e56; color: white; }
-combobox cellview { color: #20362c; }
+combobox cellview, combobox arrow { color: #20362c; }
 .disk-list { background: #fbfcf7; border: 1px solid #cad5c6; border-radius: 8px; padding: 3px; }
 .disk-list row { color: #20362c; background: transparent; border-radius: 6px; padding: 6px 10px; }
-.disk-list row:selected { background: #deebcf; }
-.disk-name { font-size: 13px; font-weight: 700; }
-.disk-path { color: #53665c; font-size: 12px; font-family: "DejaVu Sans Mono", monospace; }
-.error { color: #903719; font-size: 12px; }
-checkbutton { color: #243d30; font-size: 13px; }
-checkbutton check { background: #fcfdf8; border: 1px solid #95a98e; }
+.disk-list row:hover { background: #eff4eb; }
+.disk-list row:selected { background: #e0efce; box-shadow: inset 3px 0 #54804c; }
+.disk-name { font-size: 9.75pt; font-weight: 700; }
+.disk-path { color: #53665c; font-size: 9pt; font-family: "DejaVu Sans Mono", monospace; }
+.error { padding: 8px 24px; background: #fbece6; color: #903719; font-size: 9pt; }
+checkbutton { color: #243d30; font-size: 9.75pt; }
+checkbutton check { background: #fcfdf8; border: 1px solid #6f826a; }
 checkbutton check:checked { background: #457849; color: white; }
 progressbar trough { background: #d8e1d2; min-height: 7px; }
-progressbar progress { background: #6a9b51; min-height: 7px; }
-textview text { background: #182823; color: #e8f0dd; font-family: "DejaVu Sans Mono", monospace; font-size: 11px; }
+progressbar progress { background: #457849; min-height: 7px; }
+textview text { background: #182823; color: #e8f0dd; font-family: "DejaVu Sans Mono", monospace; font-size: 8.25pt; }
+.review-box { border-top: 1px solid #d3dcd3; border-bottom: 1px solid #d3dcd3; padding: 20px 0; }
+checkbutton.erase { color: #902f1a; font-weight: 600; }
+checkbutton.erase check:checked { background: #a33523; }
+progressbar trough, progressbar progress { border: none; }
+expander title { color: #285441; }
+.compact .body { padding: 22px 24px 18px; }
+.compact .footer { padding: 12px 24px; }
+.compact .brand { margin: 24px 18px; }
+.compact .rail-step { padding: 8px 20px; }
+.compact .heading { font-size: 18.75pt; }
+.compact .lede { font-size: 10.5pt; }
+.compact button.choice { padding: 14px 8px; }

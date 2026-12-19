@@ -7,6 +7,7 @@ real mount()/chroot() available - this is NOT the build sandbox).
 import configparser
 import fcntl
 import json
+import math
 import os
 import re
 import subprocess
@@ -16,10 +17,12 @@ from pathlib import Path
 import urllib.request
 import shutil
 
+import accounts
 from providers.profile import InstallerProfile
 from providers.registry import validate_profile
 
 TARGET = "/mnt/target"
+INSTALL_LOCK = Path("/run/lock/zackos-install.lock")
 DESKTOP_SHELL = "/nix/var/nix/profiles/default/bin/zsh"
 NIX_CHANNEL = "/nix/var/nix/profiles/per-user/root/channels/nixpkgs"
 
@@ -89,27 +92,42 @@ def disk_inventory():
     tree = json.loads(subprocess.check_output(["lsblk", "--json", "--bytes", "-o", columns]))
 
     def in_use(node):
-        return (node.get("label") == "ZACKPERSIST" or node.get("fstype") == "iso9660"
-                or any(node.get("mountpoints") or []) or
-                any(in_use(child) for child in node.get("children", [])))
+        # A disk backing a mapped volume or RAID array is busy even when
+        # that volume has no mountpoint. Only ordinary partitions are safe.
+        return (node.get("ro") or node.get("label") == "ZACKPERSIST" or node.get("fstype") == "iso9660"
+                or any(node.get("mountpoints") or [])
+                or any(child.get("type") != "part" or in_use(child) for child in node.get("children", [])))
 
     disks = []
     for node in tree["blockdevices"]:
-        if node["type"] != "disk" or node["ro"] or not node["size"] or in_use(node):
+        if node["type"] != "disk" or not node["size"] or in_use(node):
             continue
         name = node["name"]
         if not re.fullmatch(r"(?:sd|vd|xvd|hd)[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+", name):
             continue
         seq = Path("/sys/class/block", name, "diskseq")
-        identity = [node["maj:min"], node["size"], node["serial"] or "", seq.read_text().strip() if seq.exists() else ""]
+        try:
+            try:
+                sequence = seq.read_text().strip()
+            except FileNotFoundError:
+                # Older kernels lack diskseq. Verify the device is still present.
+                seq.parent.stat()
+                sequence = ""
+        except OSError:
+            # The device may have been unplugged while lsblk was running.
+            continue
+        identity = [node["maj:min"], node["size"], node["serial"] or "", sequence]
         fallback = "VirtIO disk" if name.startswith("vd") else "Storage disk"
         disks.append({"path": node["path"], "bytes": node["size"], "model": (node["model"] or "").strip() or fallback,
                       "identity": identity})
     return disks
 
 
-def list_disks():
-    return [(d["path"], f'{d["bytes"] / 1024**3:.1f}G', d["model"]) for d in disk_inventory()]
+def selected_disk(disk, identity):
+    choice = next((d for d in disk_inventory() if d["path"] == disk), None)
+    if choice is None or choice["identity"] != identity:
+        raise InstallError("The selected disk changed or is in use. Select an available disk again.")
+    return choice
 
 
 EFI_ASSETS = Path("/usr/local/share/zackos-efi")
@@ -120,11 +138,9 @@ def partition_path(disk, number):
     return f"{disk}{'p' if disk[-1].isdigit() else ''}{number}"
 
 
-def partition_disk(disk, identity=None, efi=False):
+def partition_disk(disk, identity, efi=False):
     """Recheck the actual device immediately before writing its partition table."""
-    choice = next((d for d in disk_inventory() if d["path"] == disk), None)
-    if choice is None or (identity is not None and choice["identity"] != identity):
-        raise InstallError("The selected disk changed or is in use. Select an available disk again.")
+    selected_disk(disk, identity)
     run(["wipefs", "-a", disk])
     if efi:
         layout = f"label: gpt\nsize={ESP_MIB}MiB, type=U\ntype=L\n"
@@ -147,32 +163,59 @@ def mount_target(part):
 MEDIA_BASE = Path("/mnt/zackos-base")
 MEDIA_DESKTOP = Path("/mnt/zackos-desktop")
 MEDIA_INFO = MEDIA_DESKTOP / "usr/local/share/zackos-media"
+SKIP_BASE_DIRS = ("proc", "sys", "dev", "tmp", "run", "mnt", "media")
+
+
+def base_source():
+    if MEDIA_BASE.is_mount():
+        return MEDIA_BASE
+    if "zackos.live=1" in Path("/proc/cmdline").read_text().split():
+        raise InstallError("The base image is no longer mounted. Restart from the ZackOS installation media.")
+    return Path("/")  # Legacy installations from a standalone LFS system.
 
 
 def bundled_desktop(profile):
-    return profile.desktop == "i3" and MEDIA_DESKTOP.is_mount() and (MEDIA_INFO / "registration").is_file()
+    return profile.desktop == "i3" and MEDIA_DESKTOP.is_mount()
 
 
-def check_capacity(disk, bundled, efi=False):
-    sources = [str(MEDIA_BASE) if MEDIA_BASE.is_mount() else "/"]
+def desktop_profile():
+    """Verify the offline package metadata before erasing the destination."""
+    try:
+        profile = (MEDIA_INFO / "profile").read_text().strip()
+        registration = MEDIA_INFO / "registration"
+        if (re.fullmatch(r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9+._?-]+", profile)
+                and (MEDIA_DESKTOP / profile.lstrip("/")).is_dir()
+                and registration.is_file() and registration.stat().st_size):
+            return profile
+    except (OSError, UnicodeError) as exc:
+        raise InstallError(f"Cannot read the offline desktop on the installation media: {exc}") from exc
+    raise InstallError("The offline desktop on the installation media is incomplete. Check the ISO and try again.")
+
+
+def check_capacity(info, bundled, efi=False):
+    base = base_source()
+    sources = [str(base)]
     if bundled:
         sources.append(str(MEDIA_DESKTOP / "nix/store"))
-    info = next((d for d in disk_inventory() if d["path"] == disk), None)
-    if not info:
-        raise InstallError("The installation disk is unavailable")
-    omit = ["--exclude=" + path for path in ("proc", "sys", "dev", "tmp", "run", "mnt", "media")]
-    used = subprocess.check_output(["du", "-sb", *omit, *sources], text=True)
-    needed = sum(int(line.split()[0]) for line in used.splitlines()) * 1.15
+    # A small file consumes a whole block on the target. Count each path
+    # conservatively, including links, and reserve space for ext4 metadata.
+    # Prune only top-level mounts, never a package's own dev/ or run/.
+    prune = [arg for name in SKIP_BASE_DIRS for arg in ("-path", str(base / name), "-prune", "-o")]
+    sizes = subprocess.check_output(["find", *sources, "-xdev", *prune, "-printf", r"%s\n"]).splitlines()
+    blocks = sum(max(1, (int(size) + 4095) // 4096) for size in sizes)
+    # The default ext4 profile also needs one inode per 16 KiB of filesystem.
+    needed = max(blocks * 4096, len(sizes) * 16384) * 1.15
     if efi:
         needed += ESP_MIB * 1024**2
     if info["bytes"] < needed:
-        raise InstallError(f"The selected disk needs at least {needed / 1024**3:.1f} GiB for this system.")
+        tenths = math.ceil(needed * 10 / 1024**3)
+        raise InstallError(f"The selected disk needs at least {tenths / 10:.1f} GiB for this system.")
 
 
 def copy_system(exclude_extra=None):
     # The graphical live user's home, passwords and mutable overlay stay on the media.
-    source = MEDIA_BASE if MEDIA_BASE.is_mount() else Path("/")
-    excludes = ["proc", "sys", "dev", "tmp", "run", "mnt", "media", "root/persist_test.txt"]
+    source = base_source()
+    excludes = [*SKIP_BASE_DIRS, "root/persist_test.txt"]
     excludes.extend(name.lstrip("/") for name in (exclude_extra or ()))
     log("Copying the base system to the target disk...")
     pack = ["tar", "--one-file-system", *("--exclude=./" + name for name in excludes),
@@ -184,7 +227,7 @@ def copy_system(exclude_extra=None):
             reader.stdout.close()
         if reader.wait():
             raise InstallError("Could not read the base system from the installation media")
-    for name in ("proc", "sys", "dev", "tmp", "run", "mnt", "media"):
+    for name in SKIP_BASE_DIRS:
         (Path(TARGET) / name).mkdir(exist_ok=True)
     (Path(TARGET) / "tmp").chmod(0o1777)
     if source == MEDIA_BASE:
@@ -194,15 +237,20 @@ def copy_system(exclude_extra=None):
         shutil.copy2(payload / "zackinstall", Path(TARGET, "usr/local/bin/zackinstall"))
 
 
-def populate_desktop():
-    profile = (MEDIA_INFO / "profile").read_text().strip()
-    if not re.fullmatch(r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9+._?-]+", profile):
-        raise InstallError("Invalid desktop profile on the installation media")
+def _copy_desktop_store(source, target):
+    # One traversal preserves hardlinks across packages with a fixed argument list.
+    store = target.stat()
+    try:
+        subprocess.run(["cp", "-a", f"{source}/.", f"{target}/"], check=True)
+    finally:
+        # cp -a also copies the media directory's metadata onto the base store.
+        os.chown(target, store.st_uid, store.st_gid)
+        target.chmod(store.st_mode & 0o7777)
+
+
+def populate_desktop(profile):
     log("Copying the desktop packages from the installation media...")
-    target_store = Path(TARGET, "nix/store")
-    paths = sorted((MEDIA_DESKTOP / "nix/store").iterdir())
-    for i in range(0, len(paths), 100):
-        subprocess.run(["cp", "-a", "-t", target_store, *paths[i:i+100]], check=True)
+    _copy_desktop_store(MEDIA_DESKTOP / "nix/store", Path(TARGET, "nix/store"))
     if chroot_run("true").returncode:
         raise InstallError("Could not enter the target system")
     nix = "/root/.nix-profile/bin/"
@@ -263,6 +311,14 @@ def efi_image_builder():
     return install.resolve().parents[1] / "bin/grub-mkstandalone"
 
 
+def bios_grub_install():
+    # The live system may expose Nix's grub-install only through this link.
+    path = shutil.which("grub-install") or "/usr/local/sbin/grub-install"
+    if not Path(path).is_file() or not os.access(path, os.X_OK):
+        raise InstallError("The installation media is missing the BIOS version of grub-install.")
+    return path
+
+
 def install_bootloader(disk, part, label="ZACKROOT", esp=None):
     log("Installing GRUB bootloader...")
     if esp:
@@ -283,20 +339,8 @@ def install_bootloader(disk, part, label="ZACKROOT", esp=None):
         shutil.copyfile(EFI_ASSETS / "unicode.pf2", fonts / "unicode.pf2")
         write_grub_cfg(part, label)
         return
-    # Use the full path, not bare 'grub-install': grub is provided via a
-    # /usr/local/sbin symlink into the Nix store, but /usr/local/sbin is not
-    # guaranteed to be on $PATH for every shell context this runs under
-    # (confirmed: bare 'grub-install' -> "command not found" from the live
-    # environment's default non-login PATH, even though the binary exists
-    # and works fine).
-    grub_install = shutil.which("grub-install") or "/usr/local/sbin/grub-install"
-    if not os.path.exists(grub_install):
-        raise InstallError(
-            "grub-install not found (checked $PATH and /usr/local/sbin). "
-            "The live/target rootfs is missing GRUB tools."
-        )
-    run(f"{grub_install} --target=i386-pc --boot-directory={TARGET}/boot "
-        f"--modules='part_msdos ext2 biosdisk' {disk}")
+    run([bios_grub_install(), "--target=i386-pc", f"--boot-directory={TARGET}/boot",
+         "--modules=part_msdos ext2 biosdisk", disk])
     write_grub_cfg(part, label)
 
 
@@ -349,6 +393,14 @@ def write_grub_cfg(part, label="ZACKROOT"):
     graphical = (Path(TARGET) / "etc/lightdm/lightdm.conf").is_file()
     boot_args = " quiet loglevel=3 init=/usr/local/lib/zackos-installer/boot/installed-init" if graphical else ""
     graphics_handoff = "    set gfxpayload=keep\n" if graphical else ""
+    recovery = ""
+    sulogin = Path(TARGET, "usr/sbin/sulogin")
+    if sulogin.is_file() and os.access(sulogin, os.X_OK):
+        recovery = f"""
+menuentry "Recovery shell" {{
+    linux /boot/{kernel} $zack_video root=PARTUUID={partuuid} ro single console=ttyS0,115200 console=tty0
+}}
+"""
     cfg = f"""# ZackOS boot menu.
 set timeout=5
 set default=0
@@ -363,11 +415,7 @@ source /boot/grub/splash.cfg
 menuentry "Start ZackOS" {{
 {graphics_handoff}    linux /boot/{kernel} $zack_video root=PARTUUID={partuuid} ro{boot_args} console=tty0 console=ttyS0,115200
 }}
-
-menuentry "Recovery shell" {{
-    linux /boot/{kernel} $zack_video root=PARTUUID={partuuid} ro single console=tty0 console=ttyS0,115200
-}}
-"""
+{recovery}"""
     with open(os.path.join(grub_dir, "grub.cfg"), "w") as f:
         f.write(cfg)
 
@@ -829,6 +877,14 @@ def repair_sysv_console():
 
 
 def install_init(choice, part=None, bundled=False):
+    # SysV's inittab and runit stage 1 both use the system sulogin path.
+    # Some media carry that executable only in the bundled util-linux output.
+    sulogin = Path(TARGET, "usr/sbin/sulogin")
+    if not os.path.lexists(sulogin):
+        for tool in Path(TARGET, "nix/store").glob("*-util-linux*-login/bin/sulogin"):
+            if tool.is_file() and not tool.is_symlink() and os.access(tool, os.X_OK):
+                sulogin.symlink_to(os.path.relpath(tool, sulogin.parent))
+                break
     graphical_login = (Path(TARGET) / "etc/lightdm/lightdm.conf").is_file()
     desktop_bus = (Path(TARGET) / "usr/local/sbin/zackos-dbus").is_file()
     display_command = "/usr/local/lib/zackos-installer/desktop/zackos-display"
@@ -1081,13 +1137,15 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
     errors = validate_profile(profile, require_implemented=True)
     if errors:
         raise InstallError("Profile is not installable yet: " + "; ".join(errors))
-    Path("/run/lock").mkdir(parents=True, exist_ok=True)
-    with open("/run/lock/zackos-install.lock", "a") as lock:
+    INSTALL_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with INSTALL_LOCK.open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise InstallError("Another ZackOS installation is running") from exc
+        destination = selected_disk(disk, identity)
         bundled = bundled_desktop(profile)
+        offline_profile = desktop_profile() if bundled else None
         if not bundled and (profile.desktop != "none" or profile.init == "runit"):
             check_package_cache()
         if os.path.ismount(TARGET):
@@ -1099,9 +1157,20 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
                            (efi_image_builder(), EFI_ASSETS / "x86_64-efi/modinfo.sh", EFI_ASSETS / "x86_64-efi/kernel.img",
                             EFI_ASSETS / "unicode.pf2", Path("/usr/sbin/mkfs.fat"))):
             raise InstallError("The installation media is missing its UEFI tools.")
+        if not efi:
+            bios_grub_install()
         if not Path("/usr/sbin/acpid").is_file():
             raise InstallError("The installation media is missing its ACPI power service.")
-        check_capacity(disk, bundled, efi)
+        # Keep direct callers subject to the same checks as both installers.
+        try:
+            accounts.check_hostname(hostname)
+            accounts.check_password(root_password)
+            if username is not None or profile.desktop != "none":
+                accounts.check_username(username, base_source())
+                accounts.check_password(user_password)
+        except ValueError as exc:
+            raise InstallError(str(exc)) from exc
+        check_capacity(destination, bundled, efi)
         report(0, "Preparing the disk")
         part = partition_disk(disk, identity, efi)
         esp = partition_path(disk, 1) if efi else None
@@ -1120,13 +1189,17 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
             write_profile(profile)
             set_hostname(hostname)
             set_root_password(root_password)
-            report(2, "Installing the desktop and packages")
-            if bundled:
-                populate_desktop()
+            if offline_profile:
+                report(2, "Copying desktop packages from the installation media")
+                populate_desktop(offline_profile)
+            elif profile.desktop == "none":
+                report(2, "Setting up the console")
+            else:
+                report(2, "Downloading and installing desktop packages")
             install_wm(profile.desktop, bundled)
             report(3, "Setting up accounts and services")
             if username:
-                create_user(username, user_password or root_password,
+                create_user(username, user_password,
                             shell=DESKTOP_SHELL if profile.desktop in ("i3", "plasma-x11") else "/bin/bash")
             configure_power(profile.init, username)
             install_init(profile.init, part, bundled)
@@ -1136,6 +1209,7 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
                 marker = Path(TARGET, "boot/grub/zackos-first-user")
                 marker.write_text(username + "\n")
                 marker.chmod(0o600)
+            report(4, "Finishing writes to the disk")
             run(["sync"])
         finally:
             cleanup_mounts()

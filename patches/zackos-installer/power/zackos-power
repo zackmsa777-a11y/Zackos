@@ -37,13 +37,17 @@ def schedule_time(value):
 
 def command(name, args):
     if name == "shutdown":
-        cli = argparse.ArgumentParser(prog=name, add_help=False)
-        cli.add_argument("--help", action="help")
+        cli = argparse.ArgumentParser(
+            prog=name, add_help=False,
+            description="Power off in one minute by default. Only root can schedule or cancel.",
+            epilog="Use zackos-power status to check the scheduled time.")
+        cli.add_argument("--help", action="help", help="show this help and exit")
         flags = cli.add_mutually_exclusive_group()
-        flags.add_argument("-c", dest="action", action="store_const", const="cancel")
-        flags.add_argument("-r", dest="action", action="store_const", const="reboot")
-        flags.add_argument("-h", "-H", "-P", dest="action", action="store_const", const="poweroff")
-        cli.add_argument("arguments", nargs="*", metavar="TIME_OR_MESSAGE")
+        flags.add_argument("-c", dest="action", action="store_const", const="cancel", help="cancel a pending shutdown")
+        flags.add_argument("-r", dest="action", action="store_const", const="reboot", help="restart instead")
+        flags.add_argument("-h", "-H", "-P", dest="action", action="store_const", const="poweroff", help="power off")
+        cli.add_argument("arguments", nargs="*", metavar="TIME_OR_MESSAGE",
+                         help="now, +minutes or a local 24-hour time (HH:MM). Extra messages are ignored.")
         options = cli.parse_args(args)
         action = options.action or "poweroff"
         if action == "cancel":
@@ -51,7 +55,9 @@ def command(name, args):
         when = options.arguments[0] if options.arguments else "+1"
         return {"action": action, "at": schedule_time(when)}
     if name == "zackos-power":
-        cli = argparse.ArgumentParser(prog=name)
+        cli = argparse.ArgumentParser(
+            prog=name, description="Power off or reboot immediately, check a scheduled shutdown or cancel it as root.",
+            epilog="Pipe or redirect status output to get JSON.")
         cli.add_argument("action", choices=("poweroff", "reboot", "cancel", "status"))
         name = cli.parse_args(args).action
     elif args:
@@ -62,6 +68,9 @@ def command(name, args):
 
 
 class PowerServer(socketserver.UnixStreamServer):
+    issued = None
+    failure = None
+
     def request_power(self, uid, request):
         action = request.get("action")
         at = request.get("at")
@@ -70,6 +79,8 @@ class PowerServer(socketserver.UnixStreamServer):
         if at is not None and (type(at) is not int or not 0 <= at <= 2**40):
             raise ValueError("Invalid shutdown time.")
         if action == "status":
+            if self.failure:
+                raise ValueError(self.failure)
             return self.pending or {"action": "in-progress" if self.issued else "none"}
         if uid != 0 and (at is not None or action == "cancel"):
             raise ValueError("Only root can schedule or cancel a shutdown.")
@@ -78,6 +89,7 @@ class PowerServer(socketserver.UnixStreamServer):
                 raise ValueError("Shutdown is already in progress.")
             PENDING.unlink(missing_ok=True)
             self.pending = None
+            self.failure = None
             return {"action": "cancelled"}
         if self.pending or self.issued:
             raise ValueError("A shutdown is already pending.")
@@ -86,7 +98,35 @@ class PowerServer(socketserver.UnixStreamServer):
         temporary.write_text(json.dumps(pending))
         temporary.replace(PENDING)
         self.pending = pending
+        self.failure = None
         return pending
+
+    def check_schedule(self, init):
+        """Dispatch a due request and return the timeout for the next socket wait."""
+        if self.pending:
+            delay = self.pending["at"] - time.time()
+            if delay > 0:
+                # Check for wall-clock adjustments only while a shutdown is scheduled.
+                return min(delay, 5)
+            reboot = self.pending["action"] == "reboot"
+            args = (["/usr/local/bin/runit-init", "6" if reboot else "0"] if init == "runit"
+                    else ["/sbin/shutdown", "-r" if reboot else "-h", "now"])
+            # Detach before SysV stops this service. runit-init signals PID 1.
+            try:
+                self.issued = subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL)
+            except OSError as exc:
+                self.failure = f"Could not start {args[0]} ({exc})."
+            self.pending = None
+            PENDING.unlink(missing_ok=True)
+        if self.issued:
+            code = self.issued.poll()
+            if code is None:
+                return 1
+            if code:
+                self.failure = f"Power command failed with exit code {code}."
+                self.issued = None
+        # Wait for a client without periodic wake-ups when idle.
+        return None
 
 
 class Request(socketserver.StreamRequestHandler):
@@ -120,23 +160,19 @@ def serve(init):
         os.chown(SOCKET, 0, grp.getgrnam("power").gr_gid)
         os.chmod(SOCKET, 0o660)
         server.pending = json.loads(PENDING.read_text()) if PENDING.exists() else None
-        server.issued = False
         while True:
-            server.timeout = 5
-            if server.pending:
-                delay = server.pending["at"] - time.time()
-                if delay <= 0:
-                    reboot = server.pending["action"] == "reboot"
-                    args = (["/usr/local/bin/runit-init", "6" if reboot else "0"] if init == "runit"
-                            else ["/sbin/shutdown", "-r" if reboot else "-h", "now"])
-                    # A detached SysV shutdown can stop this service. runit-init signals PID 1.
-                    subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL)
-                    server.issued = True
-                    server.pending = None
-                    PENDING.unlink(missing_ok=True)
-                else:
-                    server.timeout = min(delay, server.timeout)
+            server.timeout = server.check_schedule(init)
             server.handle_request()
+
+
+def status_text(result):
+    if result["action"] == "none":
+        return "No shutdown scheduled."
+    if result["action"] == "in-progress":
+        return "Shutdown in progress."
+    when = datetime.fromtimestamp(result["at"]).astimezone()
+    action = "Reboot" if result["action"] == "reboot" else "Power off"
+    return f"{action} scheduled for {when:%Y-%m-%d %H:%M:%S %Z}."
 
 
 def main():
@@ -147,14 +183,19 @@ def main():
     request = command(Path(sys.argv[0]).name, args)
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(5)
-        sock.connect(str(SOCKET))
+        try:
+            sock.connect(str(SOCKET))
+        except (FileNotFoundError, ConnectionRefusedError) as exc:
+            raise ValueError("The ZackOS power service is unavailable.") from exc
         sock.sendall(json.dumps(request).encode() + b"\n")
         with sock.makefile("rb") as reply:
             result = json.loads(reply.readline(2048))
     if "error" in result:
         raise ValueError(result["error"])
-    if request["action"] == "status" or request.get("at"):
-        print(json.dumps(result))
+    if request["action"] == "status" or request.get("at") is not None:
+        print(status_text(result) if sys.stdout.isatty() else json.dumps(result))
+    elif request["action"] == "cancel" and sys.stdout.isatty():
+        print("No shutdown scheduled.")
 
 
 if __name__ == "__main__":

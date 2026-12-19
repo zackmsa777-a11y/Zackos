@@ -11,13 +11,16 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import accounts
 import core
 from providers.profile import InstallerProfile
 
 SOCKET = "/run/zackos-install.sock"
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+MAX_REPLY = 130000  # One complete JSON line must fit in live/gui.py's readline().
 
 
 def validate(job):
@@ -26,20 +29,10 @@ def validate(job):
         raise ValueError("Select the destination again and confirm that it can be erased.")
     if job.get("desktop") not in ("i3", "none", "plasma-x11") or job.get("init") not in ("runit", "sysvinit"):
         raise ValueError("Choose an available desktop and init system.")
-    hostname = job["hostname"]
-    if len(hostname) > 253 or not all(re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", part)
-                                      for part in hostname.split(".")):
-        raise ValueError("Enter a valid computer name.")
-    username = job["username"]
-    reserved = {line.split(":", 1)[0] for line in (core.MEDIA_BASE / "etc/passwd").read_text().splitlines()}
-    if job["desktop"] in ("i3", "plasma-x11"):
-        reserved.add("lightdm")
-    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", username) or username in reserved:
-        raise ValueError("Choose an unused, lowercase username.")
-    for field in ("root_password", "user_password"):
-        value = job[field]
-        if not isinstance(value, str) or not value or len(value) > 512 or any(c in value for c in "\r\n\x00"):
-            raise ValueError("Enter valid passwords for both accounts.")
+    accounts.check_hostname(job["hostname"])
+    accounts.check_username(job["username"], core.MEDIA_BASE)
+    accounts.check_password(job["root_password"])
+    accounts.check_password(job["user_password"])
 
 
 def worker():
@@ -59,15 +52,51 @@ def worker():
     return 0
 
 
+def parse_stage(line):
+    # The worker shares stdout with the programs it runs. Treat anything
+    # other than a complete progress record as ordinary installation output.
+    if line.startswith("@@stage "):
+        try:
+            stage = json.loads(line[8:])
+        except (ValueError, RecursionError):
+            return None
+        if (isinstance(stage, list) and len(stage) == 2 and type(stage[0]) is int
+                and 0 <= stage[0] <= 5 and isinstance(stage[1], str)):
+            return stage
+    return None
+
+
+def encode_reply(result):
+    # Escaped Unicode can make a short log exceed the GTK client's byte limit.
+    # Keep the newest lines and leave the full log intact for later snapshots.
+    payload = json.dumps(result)
+    while len(payload) >= MAX_REPLY and result.get("log"):
+        log = result["log"]
+        result = {**result, "log": log[(len(log) + 1) // 2:]}
+        payload = json.dumps(result)
+    if len(payload) >= MAX_REPLY:
+        payload = json.dumps({"error": "The installation service response is too large."})
+    return (payload + "\n").encode()
+
+
 class Installer:
     def __init__(self):
         self.lock = threading.Lock()
         self.state = {"phase": "ready", "step": 0, "message": ""}
         self.log = deque(maxlen=32)
+        self._started_at = None
+
+    def _elapsed_seconds(self):
+        if self._started_at is None:
+            return 0
+        return int(time.monotonic() - self._started_at)
 
     def snapshot(self):
         with self.lock:
-            return {**self.state, "log": list(self.log)}
+            status = {**self.state, "log": list(self.log)}
+            if status["phase"] == "working":
+                status["elapsed_seconds"] = self._elapsed_seconds()
+            return status
 
     def run(self, job):
         error = "Installation stopped. Check the installation details before trying again."
@@ -79,21 +108,23 @@ class Installer:
                 process.stdin.close()
                 job.clear()
                 for raw in process.stdout:
-                    line = ANSI.sub("", raw.strip())[-1200:]
+                    line = ANSI.sub("", raw.strip())
+                    stage = parse_stage(line)
                     with self.lock:
-                        if line.startswith("@@stage "):
-                            step, message = json.loads(line[8:])
-                            self.state.update(step=step, message=message)
+                        if stage is not None:
+                            self.state.update(step=stage[0], message=stage[1][:1200])
                         elif line.startswith("@@error "):
-                            error = line[8:]
+                            error = line[8:][:1200]
                         elif line:
-                            self.log.append(line)
+                            self.log.append(line[-1200:])
                 success = process.wait() == 0
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             success, error = False, str(exc)
         with self.lock:
             self.state.update(phase="done" if success else "failed",
-                              message="Installation complete" if success else error)
+                              message="Installation complete" if success else error,
+                              elapsed_seconds=self._elapsed_seconds())
+            self._started_at = None
 
     def handle(self, command):
         action = command.get("action")
@@ -106,10 +137,18 @@ class Installer:
             with self.lock:
                 if self.state["phase"] in ("working", "done"):
                     raise ValueError("An installation has already started.")
+                state = {"phase": "working", "step": 0, "message": "Checking the destination",
+                         "disk": command["disk"], "username": command["username"]}
+                # Publish the new state only once the worker has started. The
+                # lock keeps its first progress update behind this transition.
+                started_at = time.monotonic()
+                try:
+                    threading.Thread(target=self.run, args=(command,), daemon=True).start()
+                except RuntimeError as exc:
+                    raise ValueError("Could not start the installer. Try again.") from exc
                 self.log.clear()
-                self.state = {"phase": "working", "step": 0, "message": "Checking the destination",
-                              "disk": command["disk"], "username": command["username"]}
-            threading.Thread(target=self.run, args=(command,), daemon=True).start()
+                self._started_at = started_at
+                self.state = state
             return {"started": True}
         if action == "reboot" and self.snapshot()["phase"] == "done":
             subprocess.Popen(["/sbin/shutdown", "-r", "now"], stdin=subprocess.DEVNULL,
@@ -131,7 +170,7 @@ class Request(socketserver.StreamRequestHandler):
             result = self.server.installer.handle(json.loads(message))
         except (KeyError, TypeError, AttributeError, ValueError, OSError, subprocess.SubprocessError) as exc:
             result = {"error": str(exc)}
-        self.wfile.write((json.dumps(result) + "\n").encode())
+        self.wfile.write(encode_reply(result))
 
 
 def serve():
