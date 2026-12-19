@@ -25,7 +25,7 @@ else
     nix-env -p "$work/profile" -f "$src/desktop/panel/runtime.nix" -i >&2
     profile=$(readlink -ev -- "$work/profile")
 fi
-for name in i3 Xorg xinit xauth dbus-run-session feh zackos-panel lightdm-gtk-greeter kitty zsh fastfetch runit nix-store nix-env; do
+for name in i3 Xorg xinit xauth dbus-run-session feh zackos-panel lightdm-gtk-greeter kitty zsh fastfetch dmenu_run firefox thunar runit nix-store nix-env; do
     test -x "$profile/bin/$name" || { echo "$name is missing from the desktop profile" >&2; exit 1; }
 done
 for file in sbin/lightdm bin/unix_chkpwd lib/security/pam_unix.so lib/security/pam_succeed_if.so lib/security/pam_permit.so lib/security/pam_deny.so; do

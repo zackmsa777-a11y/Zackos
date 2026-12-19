@@ -52,8 +52,8 @@ def main():
     current.unlink(missing_ok=True)
     current.symlink_to(profile)
     core.TARGET = "/"
-    core.configure_i3_desktop()
-    core.write_i3_config()
+    core.configure_tiling_session("i3")
+    core.write_tiling_config("i3")
     fonts = Path("/etc/fonts/conf.d/10-zackos-live.conf")
     fonts.parent.mkdir(parents=True, exist_ok=True)
     fonts.write_text('<fontconfig><dir>/nix/var/nix/profiles/default/share/fonts</dir></fontconfig>\n')

@@ -18,11 +18,12 @@ import urllib.request
 import shutil
 
 import accounts
-from providers.profile import InstallerProfile
+from providers.profile import TILING_DESKTOPS, InstallerProfile
 from providers.registry import validate_profile
 
 TARGET = "/mnt/target"
 INSTALL_LOCK = Path("/run/lock/zackos-install.lock")
+OXWM = Path(__file__).resolve().parent / "desktop/oxwm"
 DESKTOP_SHELL = "/nix/var/nix/profiles/default/bin/zsh"
 NIX_CHANNEL = "/nix/var/nix/profiles/per-user/root/channels/nixpkgs"
 
@@ -175,7 +176,20 @@ def base_source():
 
 
 def bundled_desktop(profile):
-    return profile.desktop == "i3" and MEDIA_DESKTOP.is_mount()
+    return profile.desktop in TILING_DESKTOPS and MEDIA_DESKTOP.is_mount()
+
+
+def check_oxwm():
+    """Check the actual binary, base libraries and supplied Lua before erasing a disk."""
+    for name in ("oxwm.1", "oxwm-manual.desktop", "oxwm.lua", "LICENSE", "LICENSE.lua",
+                 "../login/zackos-oxwm.desktop"):
+        if not (OXWM / name).is_file():
+            raise InstallError("The OxWM package is incomplete. Check the installation media.")
+    try:
+        subprocess.run([OXWM / "oxwm", "--validate", OXWM / "config.lua"],
+                       env={**os.environ, "HOME": "/root"}, check=True, capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise InstallError("Cannot start OxWM or load its configuration. Check the installation media.") from exc
 
 
 def desktop_profile():
@@ -473,7 +487,7 @@ def write_profile(profile):
     log(f"Wrote ZackOS profile: {profile.to_dict()}")
 
 
-def fetch_i3_packages():
+def fetch_tiling_packages():
     # BUG FIX (2026-08-08): this whole function used to be "best effort" -
     # link_nix_bins() was called with require_all=False (its default), so
     # if the nix-env fetch below failed for ANY reason (most commonly: the
@@ -485,7 +499,7 @@ def fetch_i3_packages():
     # bad config, the packages were simply never there. The WM the user
     # explicitly chose is not optional; fail loudly instead.
     wait_for_network()
-    log("Installing i3-wm + Xorg + input/session deps via Nix "
+    log("Installing Xorg, desktop applications and input drivers via Nix "
         "(needs network access)...")
     export = (
         f"export PATH=/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH; "
@@ -516,7 +530,7 @@ def fetch_i3_packages():
         log(f"nix-env install attempt {attempt}/3 failed, retrying...")
     if not ok:
         raise InstallError(
-            "Failed to install the i3/Xorg package set after 3 attempts - "
+            "Failed to install the Xorg desktop package set after 3 attempts - "
             "check network connectivity inside the chroot (see wait_for_network)."
         )
     # Nix's build hooks use bash process substitution on the LFS devtmpfs.
@@ -533,23 +547,21 @@ def install_wm(choice, bundled=False):
         log("Skipping WM install (console-only system).")
         return
 
+    if choice not in TILING_DESKTOPS:
+        raise InstallError(f"Unknown desktop: {choice}")
     if not bundled:
-        fetch_i3_packages()
-    # These are the packages the config files below actually invoke; if
-    # any are missing the WM will render but be broken (no cursor, no
-    # bar, tofu boxes), so require every one of them instead of quietly
-    # continuing like the old "optional" path did.
-    link_nix_bins([
-        "i3", "i3bar", "i3status", "xterm", "urxvt", "dmenu", "startx",
-        "Xorg", "xauth", "xrdb", "i3lock", "feh", "scrot", "xdotool", "xclip",
-    ], require_all=True)
-    configure_i3_desktop()
-    configure_lightdm("zackos-i3")
-    register_nix_fonts()
-
-    write_xinitrc(choice)
+        fetch_tiling_packages()
+    tools = ["xterm", "urxvt", "dmenu", "dmenu_run", "startx", "Xorg", "xauth", "xrdb",
+             "i3lock", "feh", "scrot", "xdotool", "xclip", "kitty", "firefox", "thunar",
+             "zsh", "fastfetch", "zackos-panel"]
     if choice == "i3":
-        write_i3_config()
+        tools.extend(["i3", "i3bar", "i3status"])
+    link_nix_bins(tools, require_all=True)
+    configure_tiling_session(choice)
+    configure_lightdm(f"zackos-{choice}")
+    register_nix_fonts()
+    write_xinitrc(choice)
+    write_tiling_config(choice)
 
 
 def configure_dbus():
@@ -588,10 +600,11 @@ def prepare_x11_session():
     configure_dbus()
 
 
-def configure_i3_desktop():
+def configure_tiling_session(choice):
     target = Path(TARGET)
     profile = "/nix/var/nix/profiles/default"
     prepare_x11_session()
+    command = "/usr/local/bin/oxwm" if choice == "oxwm" else "i3"
     session = target / "etc/X11/zackos-session"
     session.write_text(
         "#!/bin/sh\n"
@@ -601,7 +614,8 @@ def configure_i3_desktop():
         'mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}"\n'
         "xrdb -nocpp -merge /etc/X11/zackos.Xresources\n"
         '[ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"\n'
-        'if [ "$#" -eq 0 ]; then set -- i3; fi\n'
+        f'export XDG_CURRENT_DESKTOP={choice}\n'
+        f'if [ "$#" -eq 0 ]; then set -- {command}; fi\n'
         'exec dbus-run-session -- "$@"\n'
     )
     session.chmod(0o755)
@@ -787,13 +801,30 @@ def configure_desktop_terminal():
                            'HOME_URL="https://github.com/zackmsa777-a11y/Zackos"\n')
 
 
-def write_i3_config():
-    copy_desktop_defaults({
-        "i3.conf": ["etc/i3/config", "etc/skel/.config/i3/config", "root/.config/i3/config"],
-        "i3status.conf": ["etc/zackos/i3status.conf"],
+def write_tiling_config(choice):
+    files = {
         "Xresources": ["etc/X11/zackos.Xresources"],
         "orbit.png": ["usr/share/backgrounds/zackos/orbit.png"],
-    })
+    }
+    if choice == "oxwm":
+        program = Path(TARGET, "usr/local/bin/oxwm")
+        program.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(OXWM / "oxwm", program)
+        program.chmod(0o755)
+        files.update({
+            "oxwm/config.lua": ["etc/skel/.config/oxwm/config.lua", "root/.config/oxwm/config.lua"],
+            "oxwm/oxwm.1": ["usr/local/share/man/man1/oxwm.1"],
+            "oxwm/oxwm-manual.desktop": ["usr/local/share/applications/oxwm-manual.desktop"],
+            "oxwm/LICENSE": ["usr/local/share/doc/oxwm/LICENSE"],
+            "oxwm/LICENSE.lua": ["usr/local/share/doc/oxwm/LICENSE.lua"],
+            "oxwm/oxwm.lua": ["usr/local/share/oxwm/oxwm.lua"],
+        })
+    else:
+        files.update({
+            "i3.conf": ["etc/i3/config", "etc/skel/.config/i3/config", "root/.config/i3/config"],
+            "i3status.conf": ["etc/zackos/i3status.conf"],
+        })
+    copy_desktop_defaults(files)
     configure_desktop_terminal()
     gtk = Path(TARGET, "etc/gtk-3.0/settings.ini")
     gtk.parent.mkdir(parents=True, exist_ok=True)
@@ -1145,6 +1176,8 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
         destination = selected_disk(disk, identity)
         bundled = bundled_desktop(profile)
         offline_profile = desktop_profile() if bundled else None
+        if profile.desktop == "oxwm":
+            check_oxwm()
         if not bundled and (profile.desktop != "none" or profile.init == "runit"):
             check_package_cache()
         if os.path.ismount(TARGET):
@@ -1199,12 +1232,12 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
             report(3, "Setting up accounts and services")
             if username:
                 create_user(username, user_password,
-                            shell=DESKTOP_SHELL if profile.desktop in ("i3", "plasma-x11") else "/bin/bash")
+                            shell=DESKTOP_SHELL if profile.desktop != "none" else "/bin/bash")
             configure_power(profile.init, username)
             install_init(profile.init, part, bundled)
             report(4, "Installing GRUB")
             install_bootloader(disk, part, esp=esp)
-            if profile.desktop in ("i3", "plasma-x11") and username:
+            if profile.desktop != "none" and username:
                 marker = Path(TARGET, "boot/grub/zackos-first-user")
                 marker.write_text(username + "\n")
                 marker.chmod(0o600)

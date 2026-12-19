@@ -9,7 +9,7 @@ For [text setup](#text-installer), choose **Text installer**, log in as
 
 ![ZackOS Classic installer with Install and Try choices](../docs/images/classic/live-installer.png)
 
-## Install and boot i3 in QEMU
+## Install and boot ZackOS in QEMU
 
 Install `qemu-system-x86_64` and `qemu-img`. Run the launcher from
 `installer/` with your ISO path.
@@ -41,17 +41,17 @@ you need first. Setup copies the original read-only image, so save live files
 separately even if you use persistence.
 
 1. Select **Install ZackOS**, then choose a disk, desktop and init system.
-   The i3 ISO supports offline installation of i3 with either init system
-   and **Console only** with **SysVinit**. Plasma and the console with
-   runit need internet access for Nix packages.
+   Choose **i3 desktop** or **[OxWM (X11)](#using-oxwm)** to install offline
+   with either init system. **Console only** works offline with **SysVinit**.
+   Plasma and the console with runit need internet access for Nix packages.
 2. Enter a computer name, username and passwords for your account and root.
    Click **Review**.
 3. [Review the disk](../docs/images/classic/review.png). Verify its model, size and path. Tick **Erase all data** for that
    device and click **Install ZackOS**.
 4. When setup finishes, restart from disk. **Stay in live session** cancels
    the restart and returns to the desktop. **Esc** stops
-   the 20-second countdown with the result still visible. Sign in to i3 or
-   Plasma at LightDM with your new account.
+   the 20-second countdown with the result still visible. For graphical installations, use your
+   new account at the LightDM sign-in screen.
 
 Choose an unused username of up to 32 characters.
 Start with a lowercase letter or underscore. Lowercase letters, numbers,
@@ -74,7 +74,8 @@ Choose **Text installer** in GRUB and sign in as `root` with the live
 password `zackos`. Run `zackinstall`.
 
 Press **Enter** at the profile prompts to accept glibc, Nix,
-runit, GRUB and i3. For Plasma, choose `plasma-x11` and create a regular
+runit, GRUB and i3. Choose `oxwm` or enter `4` at **Desktop** for OxWM.
+For Plasma, choose `plasma-x11` and create a regular
 user when prompted. For an offline console, choose `sysvinit` and `none`.
 Enter a listed name or number. Type `back` at a menu or the erase prompt
 to change an earlier choice. Press **Ctrl+C** to cancel before
@@ -82,7 +83,7 @@ setup starts.
 
 Choose a disk by number. Check its path and size before confirming the wipe,
 then set the hostname and passwords. To stay in the live session after
-installing i3, start setup with `zackinstall --no-reboot`.
+installing i3 or OxWM, start setup with `zackinstall --no-reboot`.
 
 ## Desktop and system settings
 
@@ -128,6 +129,40 @@ Edit `~/.config/i3/config` and press **Super + Shift + C** to reload key binding
 * **CPU and memory.** Insert `env ZACKOS_METERS=1` immediately before
   `zackos-panel` on its startup line. Sign out and back in. CPU history
   appears at 720 pixels wide and memory usage at 865 pixels.
+
+### Using OxWM
+
+Select **OxWM (X11)** on the **Choose a disk** page of a [current Classic build](../docs/build.md#refresh-the-installer-and-desktop).
+The live desktop stays on i3. After installation, LightDM and `startx` open
+[OxWM](https://github.com/tonybanters/oxwm) with its own top bar.
+Click **Applications** on the right or press **Super + D** to search.
+**Super + Enter** opens Kitty, **Super + F2** opens Thunar and **Super + B** opens Firefox.
+
+| Shortcut | Action |
+| --- | --- |
+| Super + 1–5 | View a tag |
+| Super + Shift + 1–5 | Send the focused window to a tag |
+| Super + Ctrl + 1–5 | Add or remove a tag from the current view |
+| Super + Shift + D | Run a command with dmenu |
+| Super + J or K | Focus the next or previous window |
+| Super + Shift + J or K | Change the window order |
+| Super + H or L | Shrink or grow the main area |
+| Super + Space | Cycle layouts |
+| Super + T | Return to tiling |
+| Super + Shift + Space | Float the focused window or tile it again |
+| Super + F | Toggle full screen |
+| Super + Shift + Q | Close the focused window |
+| Super + F1 or Super + Shift + / | Open **Applications → OxWM Manual** (`man oxwm`) in Kitty |
+
+Save your work, then press and release **Super + Shift + E**. Within one
+second press **E** to log out, **R** to restart or **P** to power off.
+**Esc** cancels. **L** locks the screen on systems with an i3lock PAM
+configuration.
+
+Edit [`~/.config/oxwm/config.lua`](desktop/oxwm/config.lua), check it with
+`oxwm --validate` and press **Super + Shift + R** to reload. The background
+command runs at sign-in. The original ZackOS settings are in
+`/etc/skel/.config/oxwm/config.lua`.
 
 ### KDE Plasma X11
 

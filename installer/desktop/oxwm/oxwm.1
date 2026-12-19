@@ -1,0 +1,85 @@
+.TH OXWM 1 "2026-12-19" "OxWM 0.14.0" "ZackOS User Commands"
+.SH NAME
+oxwm \- dynamic tiling window manager for X11
+.SH SYNOPSIS
+.B oxwm
+.RB [ \-c " file" ]
+.br
+.B oxwm \-\-validate
+.RI [ file ]
+.SH ZACKOS SHORTCUTS
+Hold the Super key with each shortcut below.
+Press \fBq\fP to close this manual.
+.PP
+.nf
+Enter          Open Kitty
+D              Search applications
+Shift+D        Run a command
+F2             Open Thunar
+B              Open Firefox
+1 to 5         View a tag
+Shift+1 to 5   Send the window to a tag
+Ctrl+1 to 5    Toggle a tag in the current view
+J or K         Focus next or previous window
+Shift+J or K   Move the window in the stack
+H or L         Shrink or grow the main area
+Space          Cycle layouts
+T              Return to tiling
+Shift+Space    Toggle floating
+F              Toggle full screen
+Shift+Q        Close the focused window
+Shift+R        Reload the configuration
+F1 or Shift+/  Open this page
+.fi
+.PP
+Use Super+comma and Super+period to change monitors.
+Hold Shift as well to send a window to another monitor.
+Drag a floating window with Super and the left mouse button.
+Use the right button to resize it.
+.SH ENDING A SESSION
+Save your work.
+Press and release \fBSuper+Shift+E\fP, then press one of the following
+keys within one second.
+.PP
+.nf
+E              Log out
+R              Restart the computer
+P              Power off
+L              Lock if i3lock PAM is configured
+Esc            Cancel
+.fi
+.SH DESCRIPTION
+ZackOS starts OxWM from LightDM or \fBstartx\fP.
+The top bar shows the active tags, current layout and clock.
+Click a number to view a tag.
+Click \fBApplications\fP to search installed programs.
+Type a name, use the arrow keys to select a result and press Enter.
+Escape closes the menu.
+.PP
+The first tiled window occupies the main area.
+Additional windows share a stack beside it.
+A view can include more than one tag.
+.SH CONFIGURATION
+Edit \fI~/.config/oxwm/config.lua\fP.
+Run \fBoxwm \-\-validate\fP before pressing \fBSuper+Shift+R\fP.
+Autostart commands such as the background setting run at sign-in.
+.PP
+Use \fB\-c\fP or \fB\-\-config\fP to specify another file at startup.
+Use \fB\-\-version\fP for the installed version and \fB\-\-help\fP
+for all options.
+.SH FILES
+.TP
+.I /etc/skel/.config/oxwm/config.lua
+ZackOS defaults for new accounts.
+.TP
+.I /usr/local/share/oxwm/oxwm.lua
+Lua API declarations for editors.
+.TP
+.I /usr/local/lib/zackos-installer/desktop/oxwm/source.tar.xz
+OxWM and Lua source, upstream documentation and the ZackOS build script.
+.SH SEE ALSO
+.BR startx (1),
+.BR xterm (1),
+.BR zsh (1)
+.PP
+https://github.com/tonybanters/oxwm

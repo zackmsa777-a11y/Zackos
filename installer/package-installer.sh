@@ -22,8 +22,10 @@ trap 'rm -rf -- "$stage"' EXIT
 )
 "$src/boot/build-splash.sh" "$stage/boot/zack-splash"
 test -s "$stage/boot/zack-splash"
+"$src/oxwm/package.sh" "$stage/desktop/oxwm"
+test -s "$stage/desktop/oxwm/oxwm"
 find "$stage" -type d -exec chmod 755 {} +
 find "$stage" -type f -exec chmod 644 {} +
-chmod 755 "$stage/power/zackos-power" "$stage/zackinstall" "$stage/desktop/zackos-display" "$stage/boot/"*
-# Never merge a new installer with stale files or publish a failed splash build.
+chmod 755 "$stage/desktop/oxwm/oxwm" "$stage/power/zackos-power" "$stage/zackinstall" "$stage/desktop/zackos-display" "$stage/boot/"*
+# Never merge a new installer with stale files or publish an incomplete build.
 mv -T -- "$stage" "$dst"

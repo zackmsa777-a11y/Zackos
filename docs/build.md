@@ -16,13 +16,35 @@ xvfb-run -a -s '-screen 0 800x600x24' /usr/bin/python3 -m unittest discover -v -
 For UI changes, download the [original v5.11 ISO parts](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.11-system-tools) with their two checksum files. Join and verify them using the [same commands as v5.12](../README.md#get-the-iso) in a separate, empty directory. The refresh script accepts only the v5.11 image with SHA-256 `28c57229d7ef9fa854c5b233a4ff74d467b2a805e46b4c05f6ef8e8d38a0295e`.
 
 Copy that image into `installer/` as `ZackOS-i3.iso` or pass its absolute path to the script below.
-This build runs without root or a network connection once the dependencies
-are installed. On Debian and Ubuntu, install `xorriso`, `libarchive-tools`,
-`build-essential`, `pkg-config`, `libdrm-dev`, `libpng-dev` and `zlib1g-dev`.
+The refresh runs as an ordinary user. On Debian and Ubuntu, install the build tools first.
 
 ```sh
-./refresh-iso.sh ZackOS-i3.iso ZackOS-dev.iso
+sudo apt-get install xorriso libarchive-tools build-essential pkg-config libdrm-dev libpng-dev zlib1g-dev \
+    libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils curl
+./oxwm/package.sh --fetch
+ZACKOS_OFFLINE=1 ./refresh-iso.sh ZackOS-i3.iso ZackOS-dev.iso
 ```
+
+The fetch step caches the [pinned OxWM 0.14.0 sources](https://github.com/tonybanters/oxwm/tree/887a05ca5a9cd1588709c05cfcfc741a2fe41144),
+Lua 5.4.8 and, if missing, Zig 0.17.1. The [packager](../installer/oxwm/package.sh)
+checks their SHA-256 hashes on every run. Set `ZACKOS_OXWM_CACHE` to reuse an
+absolute cache path. Without `ZACKOS_OFFLINE=1` the first build fetches any
+missing archives automatically. The installer itself needs no network to
+install OxWM. The first Zig build can take several minutes.
+
+To check the staged installer without building an ISO, use a new directory
+and the [desktop test dependencies](../.github/workflows/desktop-checks.yml).
+
+```sh
+./package-installer.sh /tmp/zackinstaller
+./tests/oxwm-session.sh /tmp/zackinstaller
+```
+
+OxWM uses the base system’s X11 libraries and the same offline applications
+as i3. The build disables optional touchpad gestures. The ISO includes
+the source and build script in `/usr/local/lib/zackos-installer/desktop/oxwm/source.tar.xz`.
+With Zig 0.17.1 on your path, extract it, enter `oxwm-0.14.0` and run
+`./build-zackos.sh` to reproduce `zig-out/bin/oxwm`.
 
 The script verifies the input checksum and requires a new output path.
 It rebuilds the installer, live init, desktop defaults, boot splash and
@@ -80,8 +102,8 @@ python3 test-live-installer.py ZackOS-dev.iso --screenshot installer.png
 ```
 
 To check installation, sign-in and restart on a **temporary** VM disk,
-run the following command. It opens the GTK installer and submits an i3
-installation as the live user through the installer service. It checks
+run one of the following commands. The test opens the GTK installer and submits
+the selected profile as the live user through the installer service. It checks
 the selected init system on both boots and captures the installer, sign-in,
 desktop, Applications menu, Kitty prompt and a manual Fastfetch run.
 The installer has 90 minutes with TCG and 15 minutes
@@ -94,6 +116,8 @@ checks use an HTTP server on the guest’s loopback interface.
 
 ```sh
 python3 test-vm-install.py ZackOS-dev.iso qemu virtio bios --accel tcg --output screenshots
+python3 test-vm-install.py ZackOS-dev.iso qemu virtio uefi --accel tcg --offline \
+    --desktop oxwm --move-to-sata --output oxwm-screens
 ```
 
 To check the Plasma X11 profile, give the guest internet access to

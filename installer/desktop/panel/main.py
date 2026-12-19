@@ -1,4 +1,4 @@
-"""ZackOS's i3 panel and application launcher."""
+"""Classic application launcher and optional i3 panel."""
 from pathlib import Path
 import os
 import time
@@ -31,6 +31,7 @@ def socket_path(display):
 class DesktopPanel(Gtk.Application):
     def __init__(self):
         super().__init__(application_id="org.zackos.Panel", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.menu_only = os.environ.get("XDG_CURRENT_DESKTOP") == "oxwm"
         self.panels = {}
         self.geometries = {}
         self.mode = "default"
@@ -58,8 +59,11 @@ class DesktopPanel(Gtk.Application):
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.x11 = Display()
-        self.stats = SystemStats()
         self.launcher = Launcher()
+        # OxWM owns its bar and tags. The launcher still uses our D-Bus action.
+        if self.menu_only:
+            return
+        self.stats = SystemStats()
         self.network = Gio.NetworkMonitor.get_default()
         self.network.connect("network-changed", self.update_status)
         self.watch_volume()
@@ -139,6 +143,9 @@ class DesktopPanel(Gtk.Application):
 
     def toggle_focused(self):
         self.activate()
+        if self.menu_only:
+            self.toggle_launcher(None)
+            return
         try:
             spaces = self.current_ipc().get_workspaces()
         except (OSError, EOFError):

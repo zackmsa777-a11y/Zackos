@@ -436,7 +436,7 @@ def check_vm(vm, opt):
     kernel = live.run("cmp /mnt/cdrom/boot/vmlinuz /mnt/zackos-base/boot/vmlinuz-*; "
                       "sha256sum /mnt/cdrom/boot/vmlinuz | cut -d' ' -f1")
     assert re.fullmatch(r"[0-9a-f]{64}", kernel)
-    install_as_live(live, "i3", opt.init, root_pass, user_pass, opt.install_timeout)
+    install_as_live(live, opt.desktop, opt.init, root_pass, user_pass, opt.install_timeout)
     print("Shutting down the live session with the virtual ACPI button.", flush=True)
     vm.acpi()
     vm.off()
@@ -465,16 +465,27 @@ def check_vm(vm, opt):
         assert disk.run("findmnt -no SOURCE /") == root
     print(disk.run("findmnt /; uname -r; id tester; if [ -d /sys/firmware/efi ]; then "
                    "test -s /boot/efi/EFI/BOOT/BOOTX64.EFI; findmnt /boot/efi; fi"))
-    disk.wait("xdotool search --onlyvisible --class lightdm-gtk-greeter && grep -q 'Prompt greeter with' /var/log/lightdm/lightdm.log")
+    disk.wait("grep -q 'Prompt greeter with' /var/log/lightdm/lightdm.log && "
+              "xdotool search --onlyvisible --class lightdm-gtk-greeter")
     # Charcoal desktop, greeter form, and focused password field.
     capture_rendered(vm, opt.output / "login.png", {"#303438": 50000, "#383e44": 6500, "#d8ff62": 400})
     state = "/var/lib/lightdm/.cache/lightdm-gtk-greeter/state"
     disk.run(f"if ! grep -qx last-user=tester {state}; then n=$(wc -l </etc/passwd); xdotool key --repeat $n Up; "
              f"for i in $(seq 1 $n); do grep -qx last-user=tester {state} && break; xdotool key Down; sleep .2; done; fi; "
              f"grep -qx last-user=tester {state}; xdotool type --clearmodifiers {user_pass}; xdotool key Return")
-    disk.wait("pgrep -xu tester i3 && xdotool search --onlyvisible --name '^ZackOS Panel$'")
-    disk.run("xdotool search --onlyvisible --name '^ZackOS Panel$' getwindowgeometry --shell | grep -qx HEIGHT=30")
-    capture_rendered(vm, opt.output / "desktop.png", {"#303438": 100000, "#202428": 6000})
+    if opt.desktop == "oxwm":
+        disk.wait("pgrep -xu tester oxwm")
+        disk.run("if pgrep -xu tester i3; then exit 1; fi; "
+                 "grep -qx 'user-session=zackos-oxwm' /etc/lightdm/lightdm.conf; "
+                 "grep -qx 'desktop = \"oxwm\"' /etc/zackos/profile.toml; "
+                 "cmp /etc/skel/.config/oxwm/config.lua /home/tester/.config/oxwm/config.lua; "
+                 "test -s /usr/local/share/applications/oxwm-manual.desktop; "
+                 "su -s /bin/sh -c 'man -w oxwm && /usr/local/bin/oxwm --validate' tester")
+    else:
+        disk.wait("pgrep -xu tester i3 && xdotool search --onlyvisible --name '^ZackOS Panel$'")
+        disk.run("xdotool search --onlyvisible --name '^ZackOS Panel$' getwindowgeometry --shell | grep -qx HEIGHT=30")
+    capture_rendered(vm, opt.output / "desktop.png", {"#303438": 100000, "#202428": 6000, "#d8ff62": 45},
+                     timeout=100 if tcg else 45)
     disk.run("xdotool key Super_L+d")
     disk.wait("xdotool search --onlyvisible --name '^ZackOS Applications$'")
     capture_rendered(vm, opt.output / "launcher.png", {"#405569": 4500, "#191c1f": 2500})
@@ -488,7 +499,18 @@ def check_vm(vm, opt):
         assert count_color(frame.convert("RGB"), "#c5d2a1") < 500, "Unexpected startup logo"
     disk.run("xdotool type --delay 75 fastfetch; xdotool key Return")
     capture_rendered(vm, opt.output / "fastfetch.png", {"#c5d2a1": 900, "#92bbd9": 250}, timeout=timeout)
-    print("Signed in to i3, checked the panel and menu, and ran Fastfetch in Kitty.", flush=True)
+    if opt.desktop == "oxwm":
+        disk.run("xdotool key Super_L+2")
+        capture_rendered(vm, opt.output / "tag2.png", {"#303438": 100000, "#d8ff62": 45})
+        disk.run("xdotool key Super_L+1; xdotool key Super_L+F2")
+        disk.wait("xdotool search --onlyvisible --class '[Tt]hunar'")
+        # Open the filesystem so we can distinguish loaded folders from an empty first paint.
+        disk.wait("xdotool getactivewindow getwindowname | grep -i Thunar")
+        disk.run("xdotool key ctrl+l; xdotool type /; xdotool key Return")
+        disk.wait("xdotool getactivewindow getwindowname | grep -E '^(/|File System)'")
+        capture_rendered(vm, opt.output / "tiles.png",
+                         {"#1b1e21": 50000, "#8297a9": 400, "#a4caee": 4500}, timeout=timeout)
+    print(f"Signed in to {opt.desktop}, checked the bar and menu, and ran Fastfetch in Kitty.", flush=True)
     if opt.init == "runit":
         check_console_terminals(disk)
         print(disk.run("shutdown -c; shutdown -r +5; zackos-power status | grep reboot; "
@@ -523,6 +545,7 @@ def main():
     parser.add_argument("platform", choices=("qemu", "virtualbox"))
     parser.add_argument("video", choices=("virtio", "std", "vmware", "vmsvga", "vboxsvga"))
     parser.add_argument("firmware", choices=("bios", "uefi"))
+    parser.add_argument("--desktop", choices=("i3", "oxwm"), default="i3")
     parser.add_argument("--init", choices=("runit", "sysvinit"), default="runit")
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
     parser.add_argument("--offline", action="store_true",

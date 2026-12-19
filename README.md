@@ -1,12 +1,12 @@
 # ZackOS
 
-ZackOS is an x86-64 Linux distribution built from source. Boot the live image to try the i3 desktop or install it offline. The installer also offers KDE Plasma X11 and a console-only system.
+ZackOS is an x86-64 Linux distribution built from source. The current installer offers i3, [OxWM](docs/classic.md#install-oxwm), KDE Plasma X11 and a console-only system.
 
 **[Download v5.12 Orbit](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.12-orbit)** · [Installation guide](installer/README.md) · [Build and test](docs/build.md) · [All releases](https://github.com/zackmsa777-a11y/Zackos/releases)
 
 ## Classic desktop
 
-The current source tree boots to a charcoal i3 desktop with a 30-pixel panel, five numbered workspaces and a searchable Applications menu. The installer fits a 640×480 screen. KDE Plasma X11 uses a single bottom taskbar.
+The current source tree boots to a charcoal i3 desktop with a 30-pixel panel, five numbered workspaces and a searchable Applications menu. Choose [**OxWM (X11)**](docs/images/classic/oxwm.png) during setup for dynamic tiling with a compact tag bar. Both i3 and OxWM install offline. The installer fits a 640×480 screen. KDE Plasma X11 uses a single bottom taskbar.
 
 ![ZackOS Classic with the Applications menu open](docs/images/classic/launcher.png)
 
@@ -14,7 +14,7 @@ The current source tree boots to a charcoal i3 desktop with a 30-pixel panel, fi
 
 ## Get the ISO
 
-The published **v5.12 Orbit** image still uses the [Orbit desktop](docs/v5.12.md). These download links and checksums are for that release.
+These links and checksums are for **[v5.12 Orbit](docs/v5.12.md)**. For OxWM, [build the current Classic image](docs/build.md#refresh-the-installer-and-desktop).
 
 Save all three parts and both checksum files in one empty folder. The joined image is 2.28 GiB. Allow 5 GiB of free space while joining it.
 
@@ -47,7 +47,7 @@ With QEMU installed, run this from the repository root for a temporary session.
 ./installer/qemu-i3.sh --try /path/to/ZackOS-i3.iso
 ```
 
-Closing QEMU discards the temporary disk. See the [VM guide](installer/README.md#install-and-boot-i3-in-qemu) to keep an installation or use VirtualBox.
+Closing QEMU discards the temporary disk. See the [VM guide](installer/README.md#install-and-boot-zackos-in-qemu) to keep an installation or use VirtualBox.
 
 **Installing ZackOS erases every partition on the selected disk.** Back up your files and check the model, capacity and device path on the [review screen](docs/images/classic/review.png) before you confirm.
 

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=ZackOS OxWM
+Comment=Dynamic tiling on X11
+Exec=/usr/local/bin/oxwm
+TryExec=/usr/local/bin/oxwm
+Type=Application
+X-LightDM-DesktopName=oxwm

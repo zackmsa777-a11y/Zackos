@@ -15,9 +15,9 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import accounts
+from providers.profile import DESKTOPS
 
 STEPS = ("Welcome", "Destination", "Account", "Review")
-DESKTOPS = {"i3": "i3 desktop", "none": "Console only", "plasma-x11": "KDE Plasma X11"}
 INITS = {"runit": "runit", "sysvinit": "SysVinit"}
 
 
@@ -184,7 +184,7 @@ class Wizard(Gtk.ApplicationWindow):
         box.add(self.heading("Try or install ZackOS", "You are running the live system. Choose an option to continue."))
         actions = column(10)
         for title, detail, symbol, callback in (
-            ("Install ZackOS", "Choose a disk and set up an account. You can install i3 offline.",
+            ("Install ZackOS", "Choose a disk and account. Install i3 or OxWM offline.",
              "drive-harddisk", self.next),
             ("Try ZackOS", "Use the desktop without installing. Reopen setup from Applications.",
              "video-display", self.previous),

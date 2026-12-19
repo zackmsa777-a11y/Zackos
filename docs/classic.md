@@ -20,9 +20,21 @@ See [desktop settings](../installer/README.md#desktop-and-system-settings) to us
 
 ## Install from the ISO
 
-Open **Applications → Install ZackOS**. The [640×480 layout](images/classic/compact-welcome.png) keeps the panel visible on small displays. For an offline graphical installation choose **i3**. A new installation erases the entire selected disk. Check its model, capacity and device path on the review screen.
+Open **Applications → Install ZackOS**. The [640×480 layout](images/classic/compact-welcome.png) keeps the panel visible on small displays. For an offline graphical installation, choose **i3** or [**OxWM (X11)**](images/classic/oxwm-setup.png). A new installation erases the entire selected disk. Check its model, capacity and device path on the review screen.
 
 [Welcome](images/classic/live-installer.png) · [Disk review](images/classic/review.png) · [Startup](images/classic/boot-splash.png) · [Sign in](images/classic/login.png) · [Installed applications](images/classic/launcher.png) · [Installation guide](../installer/README.md)
+
+## Install OxWM
+
+Select **Desktop → OxWM (X11)** on the disk page. In the text installer, enter `4` or `oxwm` at the desktop prompt. Both SysVinit and runit are supported. The live ISO still starts i3.
+
+![OxWM chosen in the Classic installer on a 640×480 display](images/classic/oxwm-setup.png)
+
+After signing in, press **Super+Enter** for Kitty and **Super+F2** for Thunar. OxWM tiles the two windows side by side. **Super+Space** cycles through layouts and **Super+T** returns to tiling.
+
+![OxWM with Fastfetch in Kitty on the left and Thunar on the right](images/classic/oxwm.png)
+
+Click [**Applications**](images/classic/oxwm-apps.png) at the right of the bar or press **Super+D**. Choose **OxWM Manual** or press **Super+F1** for the [shortcuts and configuration](../installer/README.md#using-oxwm). Press **q** to close the manual.
 
 ## Switch an existing v5.12 i3 account
 

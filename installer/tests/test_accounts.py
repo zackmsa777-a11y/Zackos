@@ -46,6 +46,12 @@ class LiveValidationTests(unittest.TestCase):
                         desktop="i3", init="runit", hostname="pc.test", username="tester",
                         root_password=" test root ", user_password="  test user")
 
+    def test_live_desktop_choices(self):
+        for init in ("runit", "sysvinit"):
+            backend.validate(dict(self.job, desktop="oxwm", init=init))
+        with self.assertRaises(ValueError):
+            backend.validate(dict(self.job, desktop="hyprland"))
+
     def test_group_member_is_allowed_and_spaces_are_preserved(self):
         original = self.job.copy()
         backend.validate(self.job)

@@ -55,6 +55,7 @@ jobs:
       matrix:
         include:
           - {platform: qemu, video: virtio, firmware: bios, init: runit, accel: kvm, shutdown: user}
+          - {platform: qemu, video: virtio, firmware: uefi, init: runit, accel: kvm, shutdown: acpi, desktop: oxwm}
           - {platform: qemu, video: std, firmware: uefi, init: runit, accel: kvm, shutdown: acpi}
           - {platform: qemu, video: vmware, firmware: bios, init: sysvinit, accel: kvm, shutdown: user}
           - {platform: qemu, video: virtio, firmware: bios, init: runit, accel: tcg, shutdown: acpi}
@@ -62,7 +63,7 @@ jobs:
           - {platform: virtualbox, video: vboxsvga, firmware: uefi, init: runit, accel: native, shutdown: acpi}
           - {platform: qemu, video: virtio, firmware: bios, init: runit, accel: kvm, desktop: plasma-x11, memory_mib: 3072}
           - {platform: qemu, video: virtio, firmware: bios, init: sysvinit, accel: kvm, desktop: plasma-x11, memory_mib: 4096}
-    name: ${{ matrix.desktop == 'plasma-x11' && format('KDE Plasma X11 {0} ({1} MiB)', matrix.init, matrix.memory_mib) || format('{0} {1} {2} {3}', matrix.platform, matrix.video, matrix.firmware, matrix.accel) }}
+    name: ${{ matrix.desktop == 'plasma-x11' && format('KDE Plasma X11 {0} ({1} MiB)', matrix.init, matrix.memory_mib) || format('{0} {1} {2} {3} {4}', matrix.desktop || 'i3', matrix.platform, matrix.video, matrix.firmware, matrix.accel) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,6 +111,7 @@ jobs:
           sha256sum -c ZackOS-i3.iso.sha256
           rm ZackOS-i3.iso.part*
           args=("$GITHUB_WORKSPACE/installer/test-vm-install.py" ZackOS-i3.iso "$PLATFORM" "$VIDEO" "$FIRMWARE" --init "$INIT" --shutdown "$SHUTDOWN" --output "$RUNNER_TEMP/screens")
+          if [[ $DESKTOP == oxwm ]]; then args+=(--desktop oxwm --offline); fi
           if [[ $DESKTOP == plasma-x11 ]]; then
             sudo /usr/bin/python3 -u "$GITHUB_WORKSPACE/installer/test-plasma-install.py" ZackOS-i3.iso "$INIT" --memory-mib "$MEMORY_MIB" --output "$RUNNER_TEMP/screens"
           elif [[ $PLATFORM == virtualbox ]]; then

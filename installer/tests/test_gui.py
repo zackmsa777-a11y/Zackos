@@ -154,6 +154,21 @@ class WizardTests(unittest.TestCase):
         self.w.erase.set_active(True)
         self.w.forward.clicked()
 
+    def test_oxwm_selection_is_offline_and_reaches_the_worker(self):
+        self.open_destination()
+        self.assertEqual(self.w.desktop.get_active_id(), "i3")
+        self.w.desktop.set_active_id("plasma-x11")
+        self.assertIn("required", self.w.source_hint.get_text())
+        self.assertTrue(self.w.desktop.set_active_id("oxwm"))
+        for init in ("sysvinit", "runit"):
+            self.w.init.set_active_id(init)
+            self.assertEqual(self.w.source_hint.get_text(), "No internet connection needed.")
+        self.review()
+        self.assertFalse(self.jobs)
+        self.submit()
+        self.wait_for(lambda: bool(self.jobs))
+        self.assertEqual(self.jobs[0]["desktop"], "oxwm")
+
     def test_welcome_back_and_try(self):
         self.assertFalse(self.w.footer.get_visible())
         self.open_destination()

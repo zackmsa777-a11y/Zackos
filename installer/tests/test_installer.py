@@ -2,6 +2,7 @@
 import io
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -98,7 +99,7 @@ class TextInstallerTests(unittest.TestCase):
                  Path("/test-image/etc/group"): "wheel:x:10:\n",
                  Path("/proc/cmdline"): "zackos.live=1"}
         self.enterContext(patch.object(Path, "read_text", autospec=True, side_effect=files.__getitem__))
-        self.enterContext(patch.object(core, "bundled_desktop", side_effect=lambda p: p.desktop == "i3"))
+        self.enterContext(patch.object(core, "bundled_desktop", side_effect=lambda p: p.desktop in ("i3", "oxwm")))
         self.cache = self.enterContext(patch.object(core, "check_package_cache"))
         self.inventory = self.enterContext(patch.object(core, "disk_inventory", return_value=[disk()]))
         self.install = self.enterContext(patch.object(core, "full_install"))
@@ -111,7 +112,7 @@ class TextInstallerTests(unittest.TestCase):
 
     def test_text_supported_profiles_by_number_and_name(self):
         for init_number, init in enumerate(("sysvinit", "runit"), 1):
-            for number, desktop in enumerate(("none", "i3", "plasma-x11"), 1):
+            for number, desktop in enumerate(("none", "i3", "plasma-x11", "oxwm"), 1):
                 for choices in (["1", "1", str(init_number), "1", str(number)],
                                 ["glibc", "nix", init, "grub", desktop]):
                     with self.subTest(choices=choices):
@@ -146,8 +147,8 @@ class TextInstallerTests(unittest.TestCase):
         self.install.assert_not_called()
 
     def test_text_hidden_entries_leave_the_original_menu_numbers(self):
-        console, i3, plasma, unavailable = zackinstall.PROVIDERS["desktop"]
-        with patch.dict(zackinstall.PROVIDERS, {"desktop": [console, unavailable, i3, plasma]}), \
+        console, i3, plasma, oxwm, unavailable = zackinstall.PROVIDERS["desktop"]
+        with patch.dict(zackinstall.PROVIDERS, {"desktop": [console, unavailable, i3, plasma, oxwm]}), \
                 patch("builtins.input", side_effect=["2", "3", "4"]):
             with self.assertRaises(ValueError):
                 zackinstall.choose("desktop", "i3")
@@ -176,7 +177,7 @@ class TextInstallerTests(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_text_graphical_profiles_always_create_a_user(self):
-        for desktop in ("", "plasma-x11"):
+        for desktop in ("", "plasma-x11", "oxwm"):
             with self.subTest(desktop=desktop):
                 self.console(["", "", "", "", desktop, "", "yes", "", ""], self.passwords)
                 self.install.assert_called_once()
@@ -187,14 +188,14 @@ class TextInstallerTests(unittest.TestCase):
                 self.install.reset_mock()
 
     def test_text_rejects_invalid_or_reserved_usernames(self):
-        for desktop in ("i3", "plasma-x11", "none"):
+        for desktop in ("i3", "oxwm", "plasma-x11", "none"):
             for username in ("root", "lightdm", "daemon", "wheel", "9user", "Two Words", "x" * 33):
                 with self.subTest(desktop=desktop, username=username), self.assertRaises(SystemExit):
                     self.console(["", "", "", "", desktop, "", "yes", "", username], self.passwords[:2])
         self.install.assert_not_called()
 
     def test_text_rejects_invalid_passwords_before_installation(self):
-        for desktop in ("i3", "plasma-x11", "none"):
+        for desktop in ("i3", "oxwm", "plasma-x11", "none"):
             for account in ("root", "user"):
                 for pair in (["", ""], ["  ", "  "], ["one", "two"], ["a\n", "a\n"], ["x" * 513] * 2):
                     passwords = pair if account == "root" else self.passwords[:2] + pair
@@ -234,14 +235,66 @@ class TextInstallerTests(unittest.TestCase):
                 self.console([""] * 6 + ["yes", hostname])
         self.install.assert_not_called()
 
-    def test_text_only_live_i3_restarts_automatically(self):
+    def test_text_live_tiling_sessions_restart_automatically(self):
         self.run.return_value.returncode = 0
         with patch.object(sys, "argv", ["zackinstall"]):
             self.console(["", "", "", "", "3", "", "yes", "", ""], self.passwords)
             self.run.assert_not_called()
-            self.console([""] * 6 + ["yes", "", ""], self.passwords)
-        self.assertEqual([command.args[0] for command in self.run.call_args_list],
-                         [["sync"], ["/sbin/shutdown", "-r", "now"]])
+            for desktop in ("", "oxwm"):
+                self.console(["", "", "", "", desktop, "", "yes", "", ""], self.passwords)
+                self.assertEqual([command.args[0] for command in self.run.call_args_list],
+                                 [["sync"], ["/sbin/shutdown", "-r", "now"]])
+                self.run.reset_mock()
+
+
+class TilingSessionTests(unittest.TestCase):
+    def setUp(self):
+        temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.target = temp / "target"
+        (self.target / "usr/lib").mkdir(parents=True)
+        (self.target / "etc/X11").mkdir(parents=True)
+        (self.target / "var/lib/lightdm/.config/gtk-3.0").mkdir(parents=True)
+        # Staging normally adds compiled files and upstream documentation.
+        package = temp / "desktop/oxwm"
+        shutil.copytree(Path(core.__file__).with_name("desktop"), package.parent)
+        for name in ("oxwm", "oxwm.lua", "LICENSE", "LICENSE.lua"):
+            (package / name).write_text(name)
+        self.enterContext(patch.multiple(core, TARGET=str(self.target), OXWM=package, __file__=str(temp / "core.py")))
+        for name in ("prepare_x11_session", "register_nix_fonts", "run", "link_nix_bins"):
+            self.enterContext(patch.object(core, name))
+        self.enterContext(patch.object(core.subprocess, "run"))
+        self.fetch = self.enterContext(patch.object(core, "fetch_tiling_packages"))
+
+    def check_session(self, desktop, command):
+        core.install_wm(desktop, bundled=True)
+        self.fetch.assert_not_called()
+        session = self.target / "etc/X11/zackos-session"
+        self.assertIn("set -- " + command + ";", session.read_text())
+        self.assertIn("export XDG_CURRENT_DESKTOP=" + desktop, session.read_text())
+        self.assertIn("exec /etc/X11/zackos-session", (self.target / "etc/skel/.xinitrc").read_text())
+        self.assertIn("user-session=zackos-" + desktop, (self.target / "etc/lightdm/lightdm.conf").read_text())
+        config = self.target / "etc/skel/.config"
+        self.assertTrue((config / "kitty/kitty.conf").is_file())
+        self.assertTrue((self.target / "etc/skel/.zshrc").is_file())
+        return config
+
+    def test_oxwm_installs_its_own_session_and_lua_defaults(self):
+        config = self.check_session("oxwm", "/usr/local/bin/oxwm")
+        self.assertEqual((self.target / "usr/local/bin/oxwm").stat().st_mode & 0o777, 0o755)
+        session = (self.target / "usr/share/xsessions/zackos-oxwm.desktop").read_text()
+        self.assertIn("Exec=/usr/local/bin/oxwm", session)
+        manual = self.target / "usr/local/share/applications/oxwm-manual.desktop"
+        self.assertIn("Exec=kitty -e man oxwm", manual.read_text())
+        self.assertTrue((self.target / "usr/local/share/man/man1/oxwm.1").is_file())
+        self.assertEqual((config / "oxwm/config.lua").read_bytes(), (core.OXWM / "config.lua").read_bytes())
+        self.assertFalse((config / "i3").exists())
+
+    def test_i3_defaults_are_independent_of_oxwm(self):
+        config = self.check_session("i3", "i3")
+        self.assertTrue((config / "i3/config").is_file())
+        self.assertFalse((config / "oxwm").exists())
+        self.assertFalse((self.target / "usr/local/bin/oxwm").exists())
+        self.assertFalse((self.target / "usr/local/share/applications/oxwm-manual.desktop").exists())
 
 
 class MediaTests(unittest.TestCase):
@@ -263,6 +316,42 @@ class MediaTests(unittest.TestCase):
                      patch.object(Path, "is_mount", return_value=True)):
             mock.start()
             self.addCleanup(mock.stop)
+
+    def test_tiling_desktops_share_the_mounted_package_set(self):
+        for desktop in ("i3", "oxwm", "none", "plasma-x11"):
+            for init in ("sysvinit", "runit"):
+                with self.subTest(desktop=desktop, init=init):
+                    profile = core.InstallerProfile(desktop=desktop, init=init)
+                    self.assertEqual(core.bundled_desktop(profile), desktop in ("i3", "oxwm"))
+                    with patch.object(Path, "is_mount", return_value=False):
+                        self.assertFalse(core.bundled_desktop(profile))
+
+    def test_oxwm_preflight_stops_before_network_or_disk_writes(self):
+        package = self.base / "desktop/oxwm"
+        package.mkdir(parents=True)
+        login = package.parent / "login"
+        login.mkdir()
+        (login / "zackos-oxwm.desktop").touch()
+        for name in ("LICENSE", "LICENSE.lua", "oxwm.lua", "oxwm.1", "config.lua"):
+            (package / name).touch()
+        with patch.object(core, "disk_inventory", return_value=[disk()]), \
+                patch.object(core, "OXWM", package), patch.object(core, "check_package_cache") as cache, \
+                patch.object(core, "partition_disk") as erase:
+            with self.assertRaisesRegex(core.InstallError, "package is incomplete"):
+                core.check_oxwm()
+            (package / "oxwm-manual.desktop").touch()
+            binary = package / "oxwm"
+            for failure in ("missing", "broken"):
+                if failure == "broken":
+                    binary.write_text("#!/bin/sh\nexit 1\n")
+                    binary.chmod(0o755)
+                with self.subTest(failure=failure), self.assertRaisesRegex(core.InstallError, "Cannot start OxWM"):
+                    core.full_install(disk()["path"], identity=disk()["identity"],
+                                      profile=core.InstallerProfile(desktop="oxwm"))
+            binary.write_text('#!/bin/sh\ntest "$1" = --validate && test "$2" -ef "$(dirname "$0")/config.lua"\n')
+            core.check_oxwm()
+            cache.assert_not_called()
+            erase.assert_not_called()
 
     def test_validate_profile_from_mounted_image(self):
         self.assertEqual(core.desktop_profile(), self.profile)

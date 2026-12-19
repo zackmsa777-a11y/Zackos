@@ -3,13 +3,17 @@ from dataclasses import dataclass, asdict
 import json
 
 
+# The live ISO carries one X11 package set for both tiling sessions.
+TILING_DESKTOPS = ("i3", "oxwm")
+DESKTOPS = {"i3": "i3 desktop", "oxwm": "OxWM (X11)", "none": "Console only", "plasma-x11": "KDE Plasma X11"}
+
 CHOICES = {
     "base": ("lfs",),
     "libc": ("glibc", "musl"),
     "package_manager": ("apt", "emerge", "xbps", "nix"),
     "init": ("sysvinit", "runit", "openrc", "systemd"),
     "bootloader": ("grub", "limine", "systemd-boot", "refind"),
-    "desktop": ("none", "i3", "plasma-x11", "hyprland"),
+    "desktop": (*DESKTOPS, "hyprland"),
     "persistence": ("overlay", "none"),
 }
 

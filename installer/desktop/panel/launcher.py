@@ -1,10 +1,14 @@
-"""A searchable app menu for the active panel, backed by XDG desktop entries."""
+"""A searchable XDG application menu for the current monitor."""
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from panelbar import Glyph, HEIGHT, label, styled
 
 PREFERRED = ("org.zackos.Installer.desktop", "firefox.desktop", "thunar.desktop", "kitty.desktop")
-SHORTCUTS = {"firefox.desktop": "Super+B", "thunar.desktop": "Super+F2", "kitty.desktop": "Super+Enter"}
+SHORTCUTS = {
+    "firefox.desktop": "Super+B", "thunar.desktop": "Super+F2",
+    "kitty.desktop": "Super+Enter", "oxwm-manual.desktop": "Super+F1",
+}
+OXWM_BAR_HEIGHT = 26  # Inter at 14 pixels plus OxWM padding.
 ROW_HEIGHT = 30
 MENU_CHROME = 68
 PRESENTATION = {
@@ -216,31 +220,51 @@ class Launcher(Gtk.Window):
             self.panel.apps.get_style_context().remove_class("open")
             self.panel.apps.set_has_tooltip(True)
         self.panel = panel
-        panel.apps.set_has_tooltip(False)
-        panel.apps.get_style_context().add_class("open")
-        self.set_transient_for(panel)
-        x, y, width, height = panel.bounds
-        self.move(x, y + HEIGHT)
+        if panel:
+            panel.apps.set_has_tooltip(False)
+            panel.apps.get_style_context().add_class("open")
+            self.set_transient_for(panel)
+            x, y, width, height = panel.bounds
+        else:
+            # OxWM puts Applications on the right of each monitor's bar.
+            display = self.get_display()
+            _, px, py = display.get_default_seat().get_pointer().get_position()
+            area = display.get_monitor_at_point(px, py).get_geometry()
+            width, height = area.width, area.height
+            x, y = area.x + max(0, width - 320), area.y
+        bar_height = HEIGHT if panel else OXWM_BAR_HEIGHT
+        self.move(x, y + bar_height)
         if self.search.get_text():
             self.search.set_text("")  # The changed signal also filters the list.
         else:
             self.filter()
-        available = max(1, height - HEIGHT - 4)
+        available = max(1, height - bar_height - 4)
         # Keep a stable menu size when searching, scrolling larger catalogs.
         rows = min(12, max(2, len(self.catalog)), max(1, (available - MENU_CHROME) // ROW_HEIGHT))
         self.set_size_request(min(320, width), min(MENU_CHROME + rows * ROW_HEIGHT, available))
         self.opened = True
         self.show()
         self.search.grab_focus()
-        self.get_display().get_default_seat().grab(
+        self.grab_input(25)
+
+    def grab_input(self, retries):
+        if not self.opened:
+            return
+        result = self.get_display().get_default_seat().grab(
             self.get_window(), Gdk.SeatCapabilities.ALL_POINTING | Gdk.SeatCapabilities.KEYBOARD,
             True, None, None, None)
+        # OxWM starts the menu on key press and holds the keyboard until release.
+        if result == Gdk.GrabStatus.ALREADY_GRABBED and retries:
+            GLib.timeout_add(20, self.grab_input, retries - 1)
+        elif result != Gdk.GrabStatus.SUCCESS:
+            self.close_menu()
 
     def close_menu(self):
         if not self.opened:
             return
         self.opened = False
         self.get_display().get_default_seat().ungrab()
-        self.panel.apps.get_style_context().remove_class("open")
-        self.panel.apps.set_has_tooltip(True)
+        if self.panel:
+            self.panel.apps.get_style_context().remove_class("open")
+            self.panel.apps.set_has_tooltip(True)
         self.hide()

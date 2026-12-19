@@ -39,6 +39,7 @@ PROVIDERS = {
         Provider("desktop", "none", "stable", "Console-only"),
         Provider("desktop", "i3", "stable", "Current X11 desktop path"),
         Provider("desktop", "plasma-x11", "stable", "KDE Plasma 6 X11 with Mesa and libinput"),
+        Provider("desktop", "oxwm", "stable", "OxWM dynamic tiling on X11"),
         Provider("desktop", "hyprland", "scaffold", "Wayland provider planned"),
     ],
 }

@@ -11,11 +11,12 @@ import sys
 sys.path.insert(0, "/usr/local/lib/zackos-installer")
 import accounts
 import core
-from providers.profile import InstallerProfile
+from providers.profile import DESKTOPS, TILING_DESKTOPS, InstallerProfile
 from providers.registry import PROVIDERS, validate_profile
 
 PROFILE_FIELDS = ("libc", "package_manager", "init", "bootloader", "desktop")
-DESKTOP_LABELS = {"none": "Console only", "i3": "Tiling desktop (X11)", "plasma-x11": "KDE Plasma 6 (X11)"}
+DESKTOP_LABELS = {"none": "Console only", "i3": "Tiling desktop (X11)", "plasma-x11": "KDE Plasma 6 (X11)",
+                  "oxwm": "OxWM dynamic tiling (X11)"}
 
 
 def ask(prompt, default=None):
@@ -153,7 +154,7 @@ def read_accounts(profile):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--no-reboot", action="store_true", help="stay in the live system after installing i3")
+    parser.add_argument("--no-reboot", action="store_true", help="stay in the live system after installing i3 or OxWM")
     args = parser.parse_args()
     print("=" * 68)
     print(" Install ZackOS")
@@ -192,8 +193,8 @@ def main():
         sys.exit(1)
 
     live_media = "zackos.live=1" in Path("/proc/cmdline").read_text().split()
-    if profile.desktop == "i3" and live_media and not args.no_reboot:
-        print(f"Restarting into ZackOS. Sign in as {username} to open i3.", flush=True)
+    if profile.desktop in TILING_DESKTOPS and live_media and not args.no_reboot:
+        print(f"Restarting into ZackOS. Sign in as {username} to open {DESKTOPS[profile.desktop]}.", flush=True)
         subprocess.run(["sync"], check=True)
         if subprocess.run(["/sbin/shutdown", "-r", "now"]).returncode:
             print("Automatic restart failed. Reboot into the installed disk.")

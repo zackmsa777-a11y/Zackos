@@ -23,7 +23,9 @@ class MediaTests(unittest.TestCase):
             ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.iso*", "*.img",
                                             "*.qcow2", "*.tar.*", "tests")
             shutil.copytree(INSTALLER, src, symlinks=True, ignore=ignore)
-        # Exercise staging without the static graphics toolchain.
+        # Exercise staging without Zig, downloads or the static graphics toolchain.
+        oxwm = src / "oxwm/package.sh"
+        oxwm.write_text('#!/bin/sh\necho window-manager > "$1/oxwm"\n')
         builder = src / "boot/build-splash.sh"
         builder.write_text('#!/bin/sh\necho splash > "$1"\n' + ("exit 1\n" if fail else ""))
         for name in ("desktop/panel/__pycache__/cache", "desktop/panel/main.pyc",
@@ -33,6 +35,20 @@ class MediaTests(unittest.TestCase):
             path.write_text("temporary")
         return subprocess.run([src / "package-installer.sh", "media/payload"], cwd=self.work,
                               text=True, capture_output=True, timeout=10)
+
+    def test_offline_build_rejects_missing_or_corrupt_oxwm_source(self):
+        cache = self.work / "empty cache"
+        command = [INSTALLER / "oxwm/package.sh", "--fetch"]
+        env = dict(os.environ, ZACKOS_OXWM_CACHE=str(cache), ZACKOS_OFFLINE="1", LC_ALL="C")
+        missing = subprocess.run(command, env=env, text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("Missing", missing.stderr)
+        archive = cache / "oxwm-0.14.0.tar.gz"
+        archive.write_bytes(b"not an OxWM source archive")
+        invalid = subprocess.run(command, env=env, text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("FAILED", invalid.stdout)
+        self.assertEqual(archive.read_bytes(), b"not an OxWM source archive")
 
     def test_payload_is_clean_and_readable(self):
         result = self.package()
@@ -44,16 +60,19 @@ class MediaTests(unittest.TestCase):
             self.assertNotIn(".cache", path.parts)
             self.assertFalse(path.name.endswith((".pyc", "~", ".bak", "render-artwork.py")), path)
             executable = path.is_dir() or path.parent.name == "boot" or path.name in {
-                "zackinstall", "zackos-display", "zackos-power"}
+                "zackinstall", "zackos-display", "zackos-power", "oxwm"}
             self.assertEqual(path.stat().st_mode & 0o777, 0o755 if executable else 0o644, path)
         providers = [p.relative_to(INSTALLER) for p in (INSTALLER / "providers").glob("*.py")]
         for name in ("zackinstall", "zackinstall.py", "accounts.py", "core.py", *providers,
                      "live/backend.py", "live/session.py", "live/gui.py", "desktop/panel/main.py",
                      "branding/grub/theme.txt", "branding/grub/flat_c.png", "desktop/panel/volume.conf",
-                     "desktop/i3.conf", "desktop/login/avatar.png", "desktop/plasma/share/konsole/ZackOS Orbit.profile"):
+                     "desktop/i3.conf", "desktop/oxwm/config.lua", "desktop/oxwm/oxwm.1",
+                     "desktop/oxwm/oxwm-manual.desktop", "desktop/login/zackos-oxwm.desktop",
+                     "desktop/login/avatar.png", "desktop/plasma/share/konsole/ZackOS Orbit.profile"):
             self.assertEqual((payload / name).read_bytes(), (INSTALLER / name).read_bytes())
         wallpaper, = payload.glob("desktop/plasma/share/wallpapers/*/contents/images/*.png")
         self.assertEqual(wallpaper.read_bytes(), (payload / "desktop/orbit.png").read_bytes())
+        self.assertEqual((payload / "desktop/oxwm/oxwm").read_text(), "window-manager\n")
         self.assertEqual((payload / "boot/zack-splash").read_text(), "splash\n")
 
     def test_staged_installer_imports(self):

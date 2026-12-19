@@ -11,7 +11,7 @@ permissions:
 jobs:
   offline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: installer
@@ -24,11 +24,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             python3-gi python3-gi-cairo python3-pil python3-i3ipc python3-xlib gir1.2-gtk-3.0 \
-            adwaita-icon-theme librsvg2-common i3-wm xvfb xauth zsh qemu-system-x86 qemu-utils \
-            libdrm-dev libpng-dev zlib1g-dev pkg-config
+            adwaita-icon-theme librsvg2-common i3-wm xvfb xauth xdotool x11-utils dbus-daemon libglib2.0-bin zsh qemu-system-x86 qemu-utils \
+            libdrm-dev libpng-dev zlib1g-dev libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils pkg-config
       - name: Exercise the installer, desktop and power controls
         run: |
           /usr/bin/python3 tests/test-power.py
           xvfb-run -a -s '-screen 0 800x600x24' /usr/bin/python3 -m unittest discover -v -s tests
-      - name: Stage the live installer and compile the boot splash
-        run: ./package-installer.sh "$RUNNER_TEMP/zackinstaller"
+      - name: Stage the live installer, compile the boot splash and validate OxWM
+        run: |
+          ./package-installer.sh "$RUNNER_TEMP/zackinstaller"
+          tests/oxwm-session.sh "$RUNNER_TEMP/zackinstaller"

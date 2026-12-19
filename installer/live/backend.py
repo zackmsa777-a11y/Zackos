@@ -16,7 +16,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import accounts
 import core
-from providers.profile import InstallerProfile
+from providers.profile import DESKTOPS, InstallerProfile
 
 SOCKET = "/run/zackos-install.sock"
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -27,7 +27,7 @@ def validate(job):
     disk = next((d for d in core.disk_inventory() if d["path"] == job.get("disk")), None)
     if not disk or job.get("erase") is not True or disk["identity"] != job.get("identity"):
         raise ValueError("Select the destination again and confirm that it can be erased.")
-    if job.get("desktop") not in ("i3", "none", "plasma-x11") or job.get("init") not in ("runit", "sysvinit"):
+    if job.get("desktop") not in DESKTOPS or job.get("init") not in ("runit", "sysvinit"):
         raise ValueError("Choose an available desktop and init system.")
     accounts.check_hostname(job["hostname"])
     accounts.check_username(job["username"], core.MEDIA_BASE)

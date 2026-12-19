@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OxWM Manual
+Comment=Read the keyboard shortcuts and configuration guide
+Keywords=help;keys;shortcuts;tiling;tags;settings;
+Exec=kitty -e man oxwm
+Icon=help-browser-symbolic
+Categories=Utility;Documentation;
+Terminal=false

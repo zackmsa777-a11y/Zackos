@@ -139,6 +139,17 @@ class LauncherTests(unittest.TestCase):
         self.addCleanup(provider.stop)
         self.menu.filter()
 
+    def test_oxwm_menu_needs_no_i3_panel_or_socket(self):
+        monitor = self.menu.get_display().get_primary_monitor().get_geometry()
+        standalone = SimpleNamespace(menu_only=True, activate=Mock(), toggle_launcher=Mock())
+        DesktopPanel.toggle_focused(standalone)
+        standalone.toggle_launcher.assert_called_once_with(None)
+        self.menu.open_menu(None)
+        self.assertTrue(self.menu.opened)
+        self.assertEqual(self.menu.get_position()[0], monitor.x + monitor.width - 320)
+        self.menu.close_menu()
+        self.assertFalse(self.menu.opened)
+
     def test_bundled_apps_fit_and_small_displays_stay_bounded(self):
         panel = Gtk.Window()
         self.addCleanup(panel.destroy)
