@@ -1,4 +1,5 @@
 """Exercise the same local installation service used by the GTK live installer."""
+import argparse
 import json
 import os
 import socket
@@ -18,6 +19,12 @@ def request(action, **fields):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--install-timeout", type=int, default=900, metavar="SECONDS",
+                        help="Guest installation timeout (default: 900)")
+    args = parser.parse_args()
+    if args.install_timeout <= 0:
+        parser.error("--install-timeout must be a positive integer")
     if os.getuid() == 0:
         raise RuntimeError("Run this check as the live account")
     options = json.load(sys.stdin)
@@ -31,7 +38,7 @@ def main():
                       hostname="zackos", username="tester", **options)
     assert started.get("started"), started
     previous = ""
-    deadline = time.monotonic() + 900
+    deadline = time.monotonic() + args.install_timeout
     while time.monotonic() < deadline:
         try:
             state = request("status")
@@ -46,7 +53,7 @@ def main():
         if state["phase"] == "done":
             return
         time.sleep(1)
-    raise TimeoutError("The installer did not finish")
+    raise TimeoutError(f"The installer did not finish within {args.install_timeout} seconds")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,73 @@
+"""Exercise VM screenshot selection with synthetic frames and a virtual clock."""
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+if Image is not None:
+    script = Path(__file__).resolve().parents[1] / "test-vm-install.py"
+    spec = importlib.util.spec_from_file_location("vm_install", script)
+    vm_install = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vm_install)
+
+
+@unittest.skipUnless(Image, "requires Pillow")
+class CaptureRenderedTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.vm = Mock(spec=vm_install.Qemu, work=Path(folder.name))
+        self.output = self.vm.work / "installer.png"
+        self.minimum = {"#f7f8f3": 500, "#1b372f": 400}
+        self.blank = Image.new("RGB", (50, 20))
+        self.ready = Image.new("RGB", self.blank.size, "#f7f8f3")
+        # The display rounds red up by two, within the allowed color tolerance.
+        self.ready.paste("#1d372f", (0, 0, 20, 20))
+
+    def capture(self, frames, timeout=5):
+        samples = iter(frames)
+        self.vm.screen.side_effect = lambda path: next(samples).save(path)
+        with patch.object(vm_install, "time") as clock:
+            clock.monotonic.return_value = 0
+
+            def advance(seconds):
+                clock.monotonic.return_value += seconds
+
+            clock.sleep.side_effect = advance
+            vm_install.capture_rendered(self.vm, self.output, self.minimum, timeout=timeout)
+        self.assertEqual(self.vm.screen.call_count, len(frames))
+        with Image.open(self.output) as saved:
+            self.assertEqual(saved.size, frames[-1].size)
+            self.assertEqual(saved.tobytes(), frames[-1].tobytes())
+
+    def test_ignores_blank_frames_and_saves_the_latest_settled_frame(self):
+        cursor = self.ready.copy()
+        cursor.putpixel((49, 19), (0, 0, 0))
+        self.capture([self.blank, self.blank, self.ready, cursor])
+
+    def test_missing_one_required_pixel_restarts_settling(self):
+        incomplete = self.ready.copy()
+        incomplete.putpixel((0, 0), (30, 55, 47))  # Red is now three above target.
+        self.capture([self.ready, incomplete, self.ready, self.ready])
+
+    def test_matching_colors_do_not_suffice_while_the_window_moves(self):
+        moved = self.ready.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        self.capture([self.ready, moved, self.ready, self.ready])
+
+    def test_blank_display_times_out_without_publishing_a_screenshot(self):
+        with self.assertRaises(TimeoutError) as error:
+            self.capture([self.blank] * 5, timeout=1)
+        self.assertEqual(self.vm.screen.call_count, 5)
+        self.assertIn(self.output.name, str(error.exception))
+        self.assertIn(str(self.minimum), str(error.exception))
+        self.assertFalse(self.output.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

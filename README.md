@@ -1,108 +1,90 @@
-# zackos
+# ZackOS
 
-**A Linux distribution, built from scratch — and we're just getting started.**
+ZackOS is an x86-64 Linux distribution built on [Linux From Scratch 12.4](https://www.linuxfromscratch.org/lfs/view/12.4/). The live ISO boots into i3 and includes a graphical installer. The default i3 installation works offline. KDE Plasma X11 and a text console are also available.
 
-> Linux 6.16.1 · GCC 15.2.0 · Python 3.13.7 · live i3 desktop · offline graphical installer · BIOS and UEFI
+[Download ZackOS](https://github.com/zackmsa777-a11y/Zackos/releases/latest) · [Installation guide](patches/zackos-installer/README.md) · [All releases](https://github.com/zackmsa777-a11y/Zackos/releases)
 
----
+## Get the ISO
 
-## What this actually is
+For [v5.11](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.11-system-tools), download all three `ZackOS-i3.iso.part*` files, `SHA256SUMS` and `ZackOS-i3.iso.sha256` into one directory. On Linux, open a terminal there to verify the parts, join them and check the result.
 
-Most people install a distro. We built one.
-
-The original XFCE build compiled the kernel, C library, compiler and desktop from upstream source using [Linux From Scratch 12.4](https://www.linuxfromscratch.org/lfs/view/12.4/) and [BLFS](https://www.linuxfromscratch.org/blfs/). The current installer adds an offline i3 desktop to that base and uses Nix for the optional online Plasma X11 profile.
-
-We're calling it **zackos**. This repo is the automation that builds it.
-
-## What's inside
-
-| Layer | What we built |
-|---|---|
-| **Toolchain** | Cross-compiler, GCC 15.2.0, glibc, binutils — bootstrapped from nothing |
-| **Base system** | ~630 core binaries, full LFS Chapter 8 final system (79 packages) |
-| **Kernel** | Linux 6.16.1, custom config: SQUASHFS, OverlayFS, virtio, ext4 — all built-in, no initramfs bloat |
-| **Desktop** | Full XFCE4 stack — Xorg, xfwm4, xfce4-panel, xfdesktop, Thunar, xfce4-terminal — ~100 packages total, all from source |
-| **Delivery** | A real, self-contained **live-boot ISO** (SquashFS + OverlayFS + custom initramfs) — boot it standalone, no separate disk image needed |
-
-Boot-verified end to end: reaches a real login prompt, logs in, gives you a working shell on a writable overlay root, and can launch the full graphical desktop.
-
-## Get it
-
-Download the i3 ISO parts and follow the joining and checksum instructions
-on the [release page](https://github.com/zackmsa777-a11y/Zackos/releases/latest).
-For QEMU or VirtualBox, start with two virtual CPUs, 4 GiB RAM and a 24 GiB disk.
-Use VirtIO graphics in QEMU or VMSVGA with 64 MiB video memory in VirtualBox.
-The x86-64 ISO and installer support BIOS and UEFI with Secure Boot off.
-
-Choose **Try or install ZackOS** in GRUB. ZackOS signs you in as `live`
-and opens the graphical installer inside i3. Select **Try ZackOS** to
-explore, or install the default i3 desktop offline. After reboot, choose the account you created
-on the ZackOS LightDM screen. Press **Super+Enter** to open Kitty with Zsh
-and Fastfetch. [Installer and QEMU instructions](patches/zackos-installer/README.md)
-
-Older live images have different download, login and persistence instructions.
-Use the notes for the image you downloaded. [Releases](../../releases)
-
-## Build it yourself
-
-This repo ships the **build automation**, not a giant binary blob — a full rootfs is multiple GB, too big for a sane git history. Bring your own Linux box (or `--privileged` container) with root access and ~20GB free disk, and:
-
-```bash
-export LFS=/mnt/lfs
-bash scripts/05-cross-toolchain.sh   # Ch5: cross-compiler
-bash scripts/06-temp-tools.sh        # Ch6: temp tools
-bash scripts/07-chroot-prep.sh       # Ch7: chroot prep
-chroot "$LFS" /usr/bin/env -i HOME=/root PATH=/usr/bin:/usr/sbin \
-    MAKEFLAGS=-j$(nproc) /usr/bin/bash /scripts/08-final-system.sh
+```sh
+sha256sum -c SHA256SUMS &&
+  cat ZackOS-i3.iso.part00 ZackOS-i3.iso.part01 ZackOS-i3.iso.part02 > ZackOS-i3.iso &&
+  sha256sum -c ZackOS-i3.iso.sha256
 ```
 
-Every script checks a stamp file before building, so it's safe to re-run after any interruption. BLFS desktop packages live in `scripts_chroot/blfs-*.sh`, applied in numbered batch order — patch tarballs for each batch are checkpointed in `patches/`.
+Boot `ZackOS-i3.iso` only after the final check prints `OK`. The [release notes](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.11-system-tools) include Windows instructions. Other versions may have a different number of parts.
 
-Full build notes, every real bug we hit and fixed (MB_LEN_MAX, diffutils cross-compile quirks, glibc locale gotchas, GTK3/meson dependency ordering, the works), and kernel config details are further down in this README / in the script comments.
+Already running v5.10? The separate `ZackOS-system-tools.iso` is a [repair disc](patches/zackos-installer/README.md#download-tools-and-administrator-access) for existing installations.
 
-## Roadmap — where zackos is going
+## Try it in a virtual machine
 
-This has stopped being "just an LFS exercise." The plan:
+Start with two virtual CPUs, 4 GiB of RAM and a fresh 24 GiB virtual disk. Use BIOS or UEFI with Secure Boot off. Keep the same firmware mode after installation.
 
-- [x] Bootstrap toolchain, base system, kernel — from raw source
-- [x] Full XFCE graphical desktop, boot-verified
-- [x] Self-contained live-boot ISO (SquashFS + OverlayFS)
-- [x] **Our own package manager, written in C** — no more manual `scripts_chroot/*.sh` babysitting. Dependency resolution, versioned installs, clean uninstall, the real deal. This is the next big milestone — built by us, not borrowed. we used nix lol 
-- [x] Persistent live storage (writable overlay that survives reboot)
-- [x] Networking stack (dhcpcd, iproute2, openssh) for a system that's actually usable off a LAN
-- [x] Firefox in the i3 desktop profile via Nix
-- [x] Interactive disk installation with ZackInstall
+For **QEMU**, install `qemu-system-x86_64` and `qemu-img`. Run the launcher from the repository root to create the disk if needed and boot the ISO with VirtIO graphics.
 
-If you want to help build the package manager, this is the spot — everything upstream of it (the OS it needs to manage) is already real and booting.
+```sh
+./patches/zackos-installer/qemu-i3.sh zackos.qcow2 /path/to/ZackOS-i3.iso
+```
 
-## Original XFCE build checks
+For a temporary QEMU session, use `./patches/zackos-installer/qemu-i3.sh --try /path/to/ZackOS-i3.iso`. A guest restart keeps the installation. Closing QEMU discards the entire temporary disk.
 
-Booted this exact build to a full login prompt, logged in as root, ran `uname -a`, `df -h`, `free -h`, compiled and ran a C program with `gcc`, ran `python3`, launched a full XFCE session (Xorg + xfwm4 + xfdesktop + xfce4-panel all running simultaneously, clean logs), and did a clean shutdown back through SysVinit — all while boot-tested purely in QEMU (TCG software emulation, no KVM). On real hardware with KVM this is faster and even more capable.
+For **VirtualBox**, choose Linux (64-bit), a SATA disk and VMSVGA graphics with 64 MiB of video memory. Leave 3D acceleration off and attach the ISO to the optical drive.
 
-## Known real bugs we found & fixed (not sandbox artifacts — will bite you on real hardware too)
+Choose **Try or install ZackOS** in GRUB. The live session signs in as `live`. Select **Try ZackOS** to explore i3. Open **Apps → Install ZackOS** to return to setup. Live changes stay in memory unless you have configured a persistence volume. Installation copies the original image, so save any live-session files you want to keep separately.
 
-- **MB_LEN_MAX** header conflict after GCC pass1 — fixed by composing `limits.h` from `limitx.h`+`glimits.h`+`limity.h`
-- **diffutils** cross-compile configure failure — pre-set `gl_cv_func_strcasecmp_works=yes`
-- **Chapter 8 doc-generation** fails before texinfo exists — every doc step guarded with `command -v makeinfo`
-- **libxcrypt** needs perl≥5.14 earlier than the book's default order
-- **python-bootstrap** needs `--with-ensurepip=no`; the real Ch8 python build needs `--enable-optimizations` removed
-- **glibc** needs `mkdir -pv /usr/lib/locale` before `localedef` will work
-- **ncurses** needs `rm -rf /usr/share/terminfo` before every retry (partial-copy corruption otherwise)
-- **Live-ISO fstab bug**: baked-in `/etc/fstab` pointed at `/dev/sda` (real-disk boot), which made the live-CD's fsck halt on a nonexistent device — fixed by rewriting the root fstab entry to `overlay` type with fsck-pass 0 in the initramfs, pre-`switch_root`
-- A long tail of GTK3/Xfce meson-vs-autotools, header-install-path, and stale-mtime checkpoint gotchas — see script comments for the gory details
+## Install ZackOS
 
-## Releases
+**Installation erases the entire selected disk, including all partitions.** Back up anything you need and check the device name and capacity before confirming.
 
-| Tag | What it is |
-|---|---|
-| `v5.11-system-tools` | curl, GNU Wget, password-authenticated sudo, and a repair disc for existing v5.10 installations |
-| `v5.10-plasma-orbit` | ZackOS Orbit for KDE Plasma X11, a floating panel and dock, themed Konsole, and LightDM sign-in |
-| `v5.9-vm-compat` | BIOS and UEFI installation, QEMU and VirtualBox graphics, desktop and ACPI power controls |
-| `v5.8-i3-live-installer` | Live i3 desktop, offline graphical installer, and ZackOS LightDM sign-in |
-| `v3.0-live-squashfs-iso` | Self-contained live-boot ISO with SquashFS and OverlayFS |
-| `v2.0-iso-xfce` | GRUB-shell ISO + companion raw disk, full XFCE desktop |
-| `v1.0`–`v1.5` | Early raw-disk-image milestones (boot, fastfetch, BLFS X11 base) |
+1. Click **Install ZackOS** (**Choose a disk** on v5.11). Select a destination disk, desktop and init system. The defaults are i3 and runit.
+2. Set the computer name and create your account. Use your login password for `sudo` and the root password for `su`.
+3. Review the destination and settings, confirm erasure and start installation.
+4. Restart from the installed disk. For a graphical installation, sign in at LightDM with your new account. To launch the installed QEMU disk later, run `./patches/zackos-installer/qemu-i3.sh zackos.qcow2`.
 
----
+| Installation from the i3 ISO | runit | SysVinit |
+| --- | --- | --- |
+| i3 | Offline | Offline |
+| KDE Plasma X11 | Internet required | Internet required |
+| Console only | Internet required | Offline |
 
-*Built by hand, one package at a time. If you're reading this thinking "why would you do this to yourself" — same question, honestly. But it boots.*
+Online profiles download packages through Nix. For a terminal-based setup, select **Text installer** in GRUB and follow the [console instructions](patches/zackos-installer/README.md#text-installer).
+
+### i3 shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Super + D | Search applications |
+| Super + Enter | Open Kitty with Zsh |
+| Super + B | Open Firefox |
+| Super + F2 | Open Thunar |
+| Super + 1–5 | Switch workspace |
+| Super + Shift + E | Open the power menu |
+
+## Build and test
+
+To change the desktop or installer, start in [`patches/zackos-installer/`](patches/zackos-installer/). The GTK interface and the text installer share [`core.py`](patches/zackos-installer/core.py). Desktop defaults live in [`desktop/`](patches/zackos-installer/desktop/), and [`zack-live-init.sh`](patches/live-boot/zack-live-init.sh) assembles the live filesystem.
+
+Run the offline tests with the [Linux test dependencies](.github/workflows/desktop-checks.yml). Disk and power operations use simulated devices and temporary files.
+
+```sh
+python3 patches/zackos-installer/tests/test-power.py
+xvfb-run -a python3 -m unittest discover -s patches/zackos-installer/tests
+```
+
+For installer or desktop changes, [refresh the v5.11 ISO](patches/zackos-installer/README.md#refresh-the-installer-and-desktop) without root access. Use a fresh output filename.
+
+```sh
+./patches/zackos-installer/refresh-iso.sh ZackOS-i3.iso ZackOS-dev.iso
+```
+
+With QEMU 6.1 or later, `qemu-img` and Python’s Pillow installed, check that the ISO opens the graphical installer offline and capture the live session.
+
+```sh
+python3 patches/zackos-installer/test-live-installer.py ZackOS-dev.iso --screenshot installer.png
+```
+
+See the [build guide](patches/zackos-installer/README.md#build-the-graphical-iso) to rebuild the kernel or refresh Nix packages and the [VM checks](.github/workflows/vm-checks.yml) for installation, sign-in and reboot tests on QEMU and VirtualBox.
+
+The original LFS and XFCE build scripts are in [`scripts/`](scripts/) and [`scripts_chroot/`](scripts_chroot/). They assume a prepared build tree under `/app/lfs_build` with source archives in `sources/`. The ISO workflow above uses a prebuilt LFS base.

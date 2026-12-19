@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -14,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 HERE = Path(__file__).resolve().parent
 PATH = "/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin"
@@ -42,14 +43,15 @@ def connect(path, timeout=40):
 class Serial:
     prompt = b"ZACK_TEST>"
 
-    def __init__(self, path, password, auth):
+    def __init__(self, path, password, auth, *, tcg=False):
+        self.tcg = tcg
         self.sock = connect(path)
         self.buf = b""
         self.sock.settimeout(1)
         self.login(password, auth)
 
     def login(self, password, auth):
-        issue = self.until(b"login:", 200)
+        issue = self.until(b"login:", 360 if self.tcg else 200)
         # agetty writes the hostname just before the prompt. PAM also prints
         # "Last login:" on subsequent logins, including after reboot.
         host = re.search(r"([\w.()-]+)$", issue)
@@ -128,11 +130,13 @@ class Serial:
         return out
 
     def wait(self, check, timeout=90):
+        # Each guest iteration also runs a probe, which can be slow under TCG.
+        host_timeout = timeout * (2 if self.tcg else 1) + 12
         self.run(f"for n in $(seq 1 {timeout}); do if ( {check} ) >/dev/null 2>&1; "
                  f"then exit 0; fi; sleep 1; done; echo {shlex.quote('Timed out: ' + check)}; "
                  "ls -l /dev/dri 2>/dev/null || true; dmesg | grep -Ei 'vmwgfx|simpledrm|pitchlock|framebuffer' | tail -20; "
                  "tail -18 /var/log/Xorg.0.log 2>/dev/null || true; "
-                 "tail -8 /var/log/lightdm/lightdm.log 2>/dev/null || true; exit 1", timeout+12)
+                 "tail -8 /var/log/lightdm/lightdm.log 2>/dev/null || true; exit 1", host_timeout)
 
 
 class Qemu:
@@ -146,8 +150,10 @@ class Qemu:
         self.log = (work / "qemu.log").open("w")
         call("qemu-img", "create", "-f", "qcow2", self.disk, "24G")
         if options.firmware == "uefi":
+            ovmf = Path(os.environ.get("OVMF_DIR", "/usr/share/OVMF"))
+            self.code = str(ovmf / "OVMF_CODE_4M.fd").replace(",", ",,")
             self.vars = work / "OVMF_VARS.fd"
-            shutil.copyfile("/usr/share/OVMF/OVMF_VARS_4M.fd", self.vars)
+            shutil.copyfile(ovmf / "OVMF_VARS_4M.fd", self.vars)
 
     def boot(self, iso=None, *, boot_from_disk=False):
         opt = self.options
@@ -155,14 +161,15 @@ class Qemu:
         self.monitor.unlink(missing_ok=True)
         machine = "pc" if opt.video == "virtio" and (iso or not opt.move_to_sata) else "q35"
         bus = "virtio" if machine == "pc" else "ide"
+        nic = "user,model=" + ("virtio-net-pci" if machine == "pc" else "e1000")
         args = ["qemu-system-x86_64", "-machine", machine, "-accel", opt.accel, "-cpu", "max",
                 "-smp", "2", "-m", str(getattr(opt, "memory", 3072)), "-vga", opt.video, "-display", "none",
                 "-drive", f"file={self.disk},if={bus},format=qcow2",
-                "-nic", "user,model=" + ("virtio-net-pci" if machine == "pc" else "e1000"),
+                "-nic", "none" if getattr(opt, "offline", False) else nic,
                 "-serial", f"unix:{self.serial},server=on,wait=on",
                 "-monitor", f"unix:{self.monitor},server=on,wait=off"]
         if opt.firmware == "uefi":
-            args += ["-drive", "if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+            args += ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={self.code}",
                      "-drive", f"if=pflash,unit=1,format=raw,file={self.vars}"]
         if iso:
             args += ["-cdrom", str(iso), "-boot", "order=c" if boot_from_disk else "once=d"]
@@ -177,11 +184,15 @@ class Qemu:
         raise TimeoutError("QEMU did not create its serial socket: " + (self.work / "qemu.log").read_text()[-1700:])
 
     def hmp(self, command):
-        with connect(self.monitor, 3) as client:
-            client.settimeout(3)
+        timeout = 15 if self.options.accel == "tcg" else 3
+        with connect(self.monitor, timeout) as client:
+            client.settimeout(timeout)
             buf = b""
             while b"(qemu)" not in buf:
-                buf += client.recv(4096)
+                block = client.recv(4096)
+                if not block:
+                    raise EOFError("QEMU monitor closed before the prompt")
+                buf += block
             client.sendall(command.encode() + b"\n")
             buf = b""
             while b"(qemu)" not in buf:
@@ -200,7 +211,7 @@ class Qemu:
         self.hmp("system_powerdown")
 
     def off(self):
-        self.proc.wait(timeout=85)
+        self.proc.wait(timeout=180 if self.options.accel == "tcg" else 85)
         assert self.proc.returncode == 0, self.proc.returncode
 
     def close(self):
@@ -272,16 +283,61 @@ def capture_boot(vm, path, done):
         done.wait(.2)
 
 
+def count_color(frame, color):
+    # Allow small RGB rounding differences between virtual displays.
+    red, green, blue = ImageChops.difference(frame, Image.new("RGB", frame.size, color)).split()
+    distance = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    return sum(distance.histogram()[:3])
+
+
+def capture_rendered(vm, path, minimum_pixels, timeout=45):
+    # X11 can report a mapped window before its first paint reaches the VM display.
+    sample = vm.work / "desktop-frame.png"
+    deadline = time.monotonic() + timeout
+    previous = None
+    while True:
+        vm.screen(sample)
+        with Image.open(sample) as source:
+            frame = source.convert("RGB")
+        counts = {color: count_color(frame, color) for color in minimum_pixels}
+        ready = all(counts[color] >= minimum for color, minimum in minimum_pixels.items())
+        if ready and previous is not None and previous.size == frame.size:
+            # Let the menu finish opening, allowing the cursor and panel meters to change.
+            changes = ImageChops.difference(previous, frame).convert("L").histogram()
+            if sum(changes[8:]) <= frame.width * frame.height // 500:
+                shutil.copyfile(sample, path)
+                return
+        previous = frame if ready else None
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"{path.name} did not render and settle, pixels {counts}, expected {minimum_pixels}")
+        time.sleep(.25)
+
+
+def check_live_desktop(vm, live, screenshot):
+    live.wait("pgrep -xu live i3 && "
+              "win=$(xdotool search --onlyvisible --name '^Install ZackOS$' | head -1) && "
+              'test -n "$win" && '
+              'test "$(ps -o uid= -p "$(xdotool getwindowpid "$win")" | xargs)" = "$(id -u live)"',
+              timeout=180 if live.tcg else 90)
+    # Welcome page background and action labels.
+    capture_rendered(vm, screenshot, {"#f7f8f3": 50000, "#1b372f": 100})
+
+
 def check_console_terminals(disk):
     print(disk.run("test \"$(ps -p $$ -o tty= | xargs)\" = ttyS0; "
                    "ps -C agetty -o tty=,args= | grep -E '^[[:space:]]*tty1[[:space:]].*agetty .*tty1'"))
 
 
-def install_as_live(live, desktop, init, root_pass, user_pass):
+def install_as_live(live, desktop, init, root_pass, user_pass, install_timeout=None):
+    if install_timeout is None:
+        install_timeout = 1800 if live.tcg else 900
+    # Leave time for startup, disk discovery and the final status reply.
+    host_timeout = install_timeout + (120 if live.tcg else 50)
     live.write_script((HERE / "tests/install-as-live.py").read_text(), "/tmp/zack-test-install.py")
     live.run("chmod 644 /tmp/zack-test-install.py")
     options = json.dumps(dict(desktop=desktop, init=init, root_password=root_pass, user_password=user_pass))
-    print(live.run("echo " + shlex.quote(options) + " | su -s /bin/sh -c '/usr/bin/python3 /tmp/zack-test-install.py' live", 950), flush=True)
+    command = f"/usr/bin/python3 /tmp/zack-test-install.py --install-timeout {install_timeout}"
+    print(live.run(f"echo {shlex.quote(options)} | su -s /bin/sh -c {shlex.quote(command)} live", host_timeout), flush=True)
 
 
 def password_check(disk, command, password, *, success=True):
@@ -323,21 +379,21 @@ def check_system_tools(disk, root_pass, user_pass, *, online=False):
 
 def check_vm(vm, opt):
     root_pass, user_pass = secrets.token_hex(12), secrets.token_hex(10)
+    tcg = opt.platform == "qemu" and opt.accel == "tcg"
     start = time.monotonic()
     vm.boot(opt.iso)
-    live = Serial(vm.serial, "zackos", LIVE_AUTH)
+    live = Serial(vm.serial, "zackos", LIVE_AUTH, tcg=tcg)
     firmware = "test -d /sys/firmware/efi" if opt.firmware == "uefi" else "test ! -d /sys/firmware/efi"
     live.run(firmware)
-    live.wait("pgrep -xu live i3 && xdotool search --onlyvisible --name '^Install ZackOS$'")
+    check_live_desktop(vm, live, opt.output / "live-installer.png")
     print(f"Live i3 and installer visible in {time.monotonic()-start:.1f}s.", flush=True)
-    vm.screen(opt.output / "live-installer.png")
     print(live.run("ls -l /dev/dri; xdotool getdisplaygeometry; compgen -G '/dev/dri/card[0-9]*'; "
                    "grep -m1 'Using input driver.*libinput' /var/log/Xorg.0.log; "
                    "for f in /mnt/zackos-base/{build.log,build_ch8.log,ch5_output.log,ch6_output.log,ch8_output.log,cmake_build.log}; do test ! -e \"$f\"; done"))
     kernel = live.run("cmp /mnt/cdrom/boot/vmlinuz /mnt/zackos-base/boot/vmlinuz-*; "
                       "sha256sum /mnt/cdrom/boot/vmlinuz | cut -d' ' -f1")
     assert re.fullmatch(r"[0-9a-f]{64}", kernel)
-    install_as_live(live, "i3", opt.init, root_pass, user_pass)
+    install_as_live(live, "i3", opt.init, root_pass, user_pass, opt.install_timeout)
     print("Shutting down the live session with the virtual ACPI button.", flush=True)
     vm.acpi()
     vm.off()
@@ -350,7 +406,7 @@ def check_vm(vm, opt):
         grab = threading.Thread(target=capture_boot, args=(vm, opt.output / "boot-splash.png", done), daemon=True)
         grab.start()
     try:
-        disk = Serial(vm.serial, root_pass, DISK_AUTH)
+        disk = Serial(vm.serial, root_pass, DISK_AUTH, tcg=tcg)
     finally:
         done.set()
         if grab:
@@ -366,7 +422,8 @@ def check_vm(vm, opt):
                    "test -s /boot/efi/EFI/BOOT/BOOTX64.EFI; findmnt /boot/efi; fi"))
     disk.wait("ip -4 route show default | grep -q '^default' && test -S /run/zackos-power/control && pgrep -x acpid")
     disk.wait("xdotool search --onlyvisible --class lightdm-gtk-greeter && grep -q 'Prompt greeter with' /var/log/lightdm/lightdm.log")
-    vm.screen(opt.output / "login.png")
+    # Enabled login button and form border.
+    capture_rendered(vm, opt.output / "login.png", {"#d8ff62": 4000, "#739189": 200})
     state = "/var/lib/lightdm/.cache/lightdm-gtk-greeter/state"
     disk.run(f"if ! grep -qx last-user=tester {state}; then n=$(wc -l </etc/passwd); xdotool key --repeat $n Up; "
              f"for i in $(seq 1 $n); do grep -qx last-user=tester {state} && break; xdotool key Down; sleep .2; done; fi; "
@@ -374,11 +431,12 @@ def check_vm(vm, opt):
     disk.wait("pgrep -xu tester i3 && xdotool search --onlyvisible --name '^ZackOS Panel$'")
     disk.run("xdotool key Super_L+d")
     disk.wait("xdotool search --onlyvisible --name '^ZackOS Applications$'")
-    vm.screen(opt.output / "launcher.png")
+    # Selected application and both horizontal rules (search and footer).
+    capture_rendered(vm, opt.output / "launcher.png", {"#29413b": 5000, "#304044": 580})
     disk.run("xdotool key Escape; xdotool key Super_L+Return")
     disk.wait("xdotool search --onlyvisible --class kitty && pgrep -xu tester zsh")
-    time.sleep(1)
-    vm.screen(opt.output / "kitty.png")
+    # Fastfetch keys and the terminal foreground text.
+    capture_rendered(vm, opt.output / "kitty.png", {"#75c9bd": 300, "#e9efe5": 200})
     print("Signed in to i3, opened the launcher and Kitty.", flush=True)
     if opt.init == "runit":
         check_console_terminals(disk)
@@ -393,7 +451,7 @@ def check_vm(vm, opt):
         disk.send("su -s /bin/sh -c '/usr/local/bin/zackos-power reboot' tester")
         # Ignore getty output from the old system while init stops its services.
         disk.expect((b"GNU GRUB", b"Start ZackOS", b"Linux version 6.",
-                     b"enter stage: /etc/runit/1", b"INIT: version"), 180)
+                     b"enter stage: /etc/runit/1", b"INIT: version"), 360 if tcg else 180)
         disk.login(root_pass, DISK_AUTH)
         assert disk.run("cat /proc/sys/kernel/random/boot_id") != boot_id, "The VM did not restart"
         disk.wait("test -S /run/zackos-power/control && pgrep -x acpid")
@@ -416,10 +474,14 @@ def main():
     parser.add_argument("firmware", choices=("bios", "uefi"))
     parser.add_argument("--init", choices=("runit", "sysvinit"), default="runit")
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
+    parser.add_argument("--install-timeout", type=int, metavar="SECONDS",
+                        help="Guest installation timeout (default: 1800 with QEMU TCG, 900 otherwise)")
     parser.add_argument("--shutdown", choices=("user", "acpi"), default="user")
     parser.add_argument("--move-to-sata", action="store_true", help="Install on VirtIO, then boot the disk on SATA")
     parser.add_argument("--output", type=Path, required=True)
     opt = parser.parse_args()
+    if opt.install_timeout is not None and opt.install_timeout <= 0:
+        parser.error("--install-timeout must be a positive integer")
     opt.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="zackvm-") as folder:
         vm = (Qemu if opt.platform == "qemu" else VBox)(Path(folder), opt)
