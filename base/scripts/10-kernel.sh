@@ -22,12 +22,17 @@ run_step () {
   fi
 }
 
-run_step "fstab"  /scripts_chroot/fstab.sh
 config=config-6.16.1-lfs-12.4-bochs-drm.config
-source_config="$(cd "$(dirname "$0")/.." && pwd)/patches/kernel-configs/$config"
-if [[ ! "$source_config" -ef "$LFS/patches/kernel-configs/$config" ]]; then
-  install -Dm644 "$source_config" "$LFS/patches/kernel-configs/$config" || exit 1
+# In a prepared build tree the config is already inside the chroot.
+source_config="$(cd "$(dirname "$0")/../.." && pwd)/system/kernel/$config"
+staged="$LFS/patches/kernel-configs/$config"
+if [[ -f "$source_config" && ! "$source_config" -ef "$staged" ]]; then
+  install -Dm644 "$source_config" "$staged" || exit 1
+elif [[ ! -f "$staged" ]]; then
+  echo "Stage system/kernel/$config at $staged before building." >&2
+  exit 1
 fi
+run_step "fstab"  /scripts_chroot/fstab.sh
 run_step "kernel" /scripts_chroot/kernel.sh
 
 echo "[$(date +%T)] === CHAPTER 10 COMPLETE ===" | tee -a "$LOG"

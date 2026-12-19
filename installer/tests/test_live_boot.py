@@ -8,7 +8,7 @@ import unittest
 
 
 INSTALLER = Path(__file__).resolve().parents[1]
-INIT = INSTALLER.parent / "live-boot/zack-live-init.sh"
+INIT = INSTALLER.parent / "system/live/zack-live-init.sh"
 MENU = INSTALLER / "branding/live.cfg"
 
 

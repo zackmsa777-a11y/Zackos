@@ -4,12 +4,12 @@ on:
   push:
     branches: ['release/**']
     paths:
-      - 'patches/kernel-configs/**'
-      - 'patches/live-boot/**'
-      - 'patches/zackos-installer/**'
-      - '!patches/zackos-installer/*.md'
-      - '!patches/zackos-installer/test*.py'
-      - '!patches/zackos-installer/tests/**'
+      - 'system/kernel/**'
+      - 'system/live/**'
+      - 'installer/**'
+      - '!installer/*.md'
+      - '!installer/test*.py'
+      - '!installer/tests/**'
       - '.github/workflows/vm-image.yml'
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: python3 patches/zackos-installer/tests/test-power.py
+      - run: python3 installer/tests/test-power.py
       - name: Install image tools
         run: |
           sudo apt-get update -qq
@@ -40,14 +40,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          commit=$(git log -1 --format=%H -- patches/kernel-configs patches/zackos-installer/boot/build-kernel.sh)
+          commit=$(git log -1 --format=%H -- system/kernel installer/boot/build-kernel.sh)
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$commit&status=success" --jq '[.workflow_runs[] | select(.path == ".github/workflows/kernel.yml")][0].id // empty')
           if [[ -n $run ]] && gh run download "$run" -n zackos-kernel -D "$RUNNER_TEMP/kernel"; then
             echo "ZACKOS_KERNEL_BUNDLE=$RUNNER_TEMP/kernel/zackos-kernel.tar.gz" >> "$GITHUB_ENV"
           fi
       - name: Build BIOS and UEFI media
         run: |
-          sudo --preserve-env=ZACKOS_KERNEL_BUNDLE env ZACKOS_TOOLS_ISO="$RUNNER_TEMP/ZackOS-system-tools.iso" patches/zackos-installer/remaster-iso.sh "$RUNNER_TEMP/v58.iso" "$RUNNER_TEMP/ZackOS-i3.iso"
+          sudo --preserve-env=ZACKOS_KERNEL_BUNDLE env ZACKOS_TOOLS_ISO="$RUNNER_TEMP/ZackOS-system-tools.iso" installer/remaster-iso.sh "$RUNNER_TEMP/v58.iso" "$RUNNER_TEMP/ZackOS-i3.iso"
       - name: Split the boot-tested distribution format
         working-directory: ${{ runner.temp }}
         run: |

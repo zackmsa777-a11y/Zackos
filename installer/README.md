@@ -1,18 +1,18 @@
-# ZackOS Installer
+# Install and use ZackOS
 
-[Download and verify the ISO](../../README.md#get-the-iso) or
-[build it from this checkout](#build-the-graphical-iso). This guide describes
-the current source tree. Released images may have different desktop defaults.
+[Get the ISO](../README.md#get-the-iso) · [Build from source](../docs/build.md) · [Release checks](../docs/v5.12.md)
 
 In GRUB, choose **Try or install ZackOS** to start i3 as `live`. Select
 **Try ZackOS** to explore and **Apps → Install ZackOS** to return.
 For [text setup](#text-installer), choose **Text installer**, log in as
 `root` with the live password `zackos` and run `zackinstall`.
 
+![ZackOS installer with Install and Try choices](../docs/images/live-installer.png)
+
 ## Install and boot i3 in QEMU
 
 Install `qemu-system-x86_64` and `qemu-img`. Run the launcher from
-`patches/zackos-installer/` with your ISO path.
+`installer/` with your ISO path.
 
 | Goal | Command |
 | --- | --- |
@@ -40,21 +40,20 @@ Secure Boot because the EFI loader is unsigned.
 you need first. Setup copies the original read-only image, so save live files
 separately even if you use persistence.
 
-1. Click **Install ZackOS** (**Choose a disk** on v5.11) and choose a
-   disk, desktop and init system.
+1. Select **Install ZackOS**, then choose a disk, desktop and init system.
    The i3 ISO supports offline installation of i3 with either init system
    and **Console only** with **SysVinit**. Plasma and the console with
    runit need internet access for Nix packages.
 2. Enter a computer name, username and passwords for your account and root.
    Click **Review**.
-3. Verify the disk model, size and path. Tick **Erase all data** for that
+3. [Review the disk](../docs/images/review.png). Verify its model, size and path. Tick **Erase all data** for that
    device and click **Install ZackOS**.
 4. When setup finishes, restart from disk. **Stay in live session** cancels
-   the restart and returns to the desktop. On rebuilt images, **Esc** stops
+   the restart and returns to the desktop. **Esc** stops
    the 20-second countdown with the result still visible. Sign in to i3 or
    Plasma at LightDM with your new account.
 
-On rebuilt images, choose an unused username of up to 32 characters.
+Choose an unused username of up to 32 characters.
 Start with a lowercase letter or underscore. Lowercase letters, numbers,
 underscores and hyphens are accepted. The computer name can contain up to
 64 characters, with up to 63 per dot-separated label. Each password must
@@ -67,8 +66,7 @@ the installation continues. Reopen it from **Apps** to see progress and logs.
 
 Live changes stay in RAM unless an ext4 volume labeled `ZACKPERSIST` has
 a regular `persistence.conf` file at its root. **Compatibility (no persistence)**
-boots a text session without that volume. This option requires a rebuilt
-ISO. The original v5.11 compatibility entry still uses persistence.
+boots a text session without mounting that volume.
 
 ### Text installer
 
@@ -78,9 +76,8 @@ password `zackos`. Run `zackinstall`.
 Press **Enter** at the profile prompts to accept glibc, Nix,
 runit, GRUB and i3. For Plasma, choose `plasma-x11` and create a regular
 user when prompted. For an offline console, choose `sysvinit` and `none`.
-Enter a listed name or number. On rebuilt images, type `back` at a menu
-or the erase prompt to change a previous choice. On v5.11, restart
-`zackinstall` to change earlier choices. Press **Ctrl+C** to cancel before
+Enter a listed name or number. Type `back` at a menu or the erase prompt
+to change an earlier choice. Press **Ctrl+C** to cancel before
 setup starts.
 
 Choose a disk by number. Check its path and size before confirming the wipe,
@@ -88,6 +85,8 @@ then set the hostname and passwords. To stay in the live session after
 installing i3, start setup with `zackinstall --no-reboot`.
 
 ## Desktop and system settings
+
+[LightDM sign-in](../docs/images/login.png) · [Apps menu](../docs/images/desktop.png) · [Kitty terminal](../docs/images/kitty.png)
 
 ### Using i3
 
@@ -180,107 +179,3 @@ A serial console runs at 115200 baud. When `sulogin` is available, GRUB
 also offers **Recovery shell** on the local display.
 QEMU’s legacy VMware SVGA II adapter uses the firmware framebuffer.
 VirtualBox VMSVGA uses the native driver.
-
-## Build the graphical ISO
-
-Run these commands from `patches/zackos-installer/` on x86-64 Linux.
-
-### Refresh the installer and desktop
-
-For UI changes, start with the [original v5.11 ISO](../../README.md#get-the-iso).
-This build runs without root or a network connection once the dependencies
-are installed. On Debian and Ubuntu, install `xorriso`, `libarchive-tools`,
-`build-essential`, `pkg-config`, `libdrm-dev`, `libpng-dev` and `zlib1g-dev`.
-
-```sh
-./refresh-iso.sh ZackOS-i3.iso ZackOS-dev.iso
-```
-
-The script verifies the input checksum and requires a new output path.
-It rebuilds the installer, live init, desktop defaults, boot splash and
-GRUB artwork. It reuses the kernel, base system and offline Nix packages.
-The output targets x86-64 BIOS and UEFI. It omits the original Apple
-HFS+ hybrid layout. Use the full build for kernel, system tool or package changes.
-
-### Rebuild the kernel and base system
-
-Install the [image build dependencies](../../.github/workflows/vm-image.yml)
-and join the seven [v5.8 ISO parts](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.8-i3-live-installer)
-in order as `v58.iso`. Use a new output filename. The remaster script checks
-the base checksum, reuses its offline desktop packages and builds one kernel
-for the ISO and installed system. Building needs network access for sources
-and root privileges to preserve ownership and device nodes.
-
-```sh
-sudo ./remaster-iso.sh v58.iso ZackOS-dev.iso
-```
-
-The full build uses Zstandard level 9 by default. Set
-`ZACKOS_ZSTD_LEVEL=12` to use the previous compression level.
-
-To refresh desktop packages, install Nix with a `nixpkgs` channel and
-`tar2sqfs` from squashfs-tools-ng. Use fresh paths for both outputs.
-
-```sh
-./live/build-desktop.sh desktop.img
-sudo ./remaster-iso.sh v58.iso ZackOS-custom.iso desktop.img
-```
-
-To reuse a stock i3 installation, pass `/nix/var/nix/profiles/default` as
-the second argument to `build-desktop.sh`. For a separate packaging host,
-run `./live/export-desktop.sh > desktop.tar` on the Nix machine. Copy the
-archive only after that command succeeds, then use
-`SOURCE_DATE_EPOCH=1 tar2sqfs -q -s -c gzip -X level=5 -j 4 desktop.img < desktop.tar` on the host.
-
-With a v5.7 base, the remaster script builds a fresh desktop by default.
-Pass `--console-only` as its third argument for a smaller text installer.
-For a full base rebuild, set `ZACKOS_DESKTOP_IMAGE` to the absolute desktop
-image path when running `build_installer_iso.sh`.
-
-### Check the VM
-
-With QEMU 6.1 or later, `qemu-img` and Python’s Pillow installed, check that the installer opens
-offline as `live` and leaves a blank VM disk untouched. The check waits
-for the welcome page to render before saving a screenshot.
-
-```sh
-python3 test-live-installer.py ZackOS-dev.iso --screenshot installer.png
-```
-
-To check installation, sign-in and restart on a **temporary** VM disk,
-run the following command. It opens the GTK installer and submits an i3
-installation as the live user through the installer service. It checks
-the selected init system on both boots and captures the installer, sign-in,
-launcher and Kitty. The installer has 90 minutes with TCG and 15 minutes
-with KVM. Use `--install-timeout SECONDS` to override the limit.
-For UEFI, install OVMF and replace `bios` with `uefi`. Add `--offline` to
-remove the QEMU network adapter throughout the test. The curl and Wget
-checks use an HTTP server on the guest’s loopback interface.
-
-```sh
-python3 test-vm-install.py ZackOS-dev.iso qemu virtio bios --accel tcg --output screenshots
-```
-
-For a powered-off BIOS i3 disk in qcow2 format, install Python’s `pexpect`,
-substitute your username and enter the installed root password when prompted.
-The test uses a disposable snapshot to check
-authentication, the panel, launcher, Kitty, Zsh, Firefox, Thunar and logout.
-Add `--first-boot` to check that the installer’s handoff marker is absent.
-
-```sh
-python3 test-i3-boot.py zackos.qcow2 --user zack
-```
-
-## Boot artwork
-
-Edit `branding/zackos.svg` to change the logo installed at
-`/usr/share/pixmaps/zackos.svg`. With Pillow, NumPy, Inkscape and DejaVu
-Sans Mono installed, run `python3 branding/render-artwork.py` to regenerate
-the desktop, login and GRUB artwork. Use Inkscape and ImageMagick to
-rebuild the Linux splash image. `boot/splash.c` draws the animation.
-
-```sh
-inkscape branding/zackos.svg -o /tmp/zackos-logo.png
-convert /tmp/zackos-logo.png -resize 440x -background '#10191c' -gravity center \
-  -extent 800x600 -alpha remove -alpha off -strip PNG24:branding/splash.png
-```

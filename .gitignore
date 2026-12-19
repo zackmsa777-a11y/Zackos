@@ -1,1 +1,17 @@
+# Python test runs
 __pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Local media and disposable machines
+*.iso
+*.iso.part*
+*.iso.sha256
+*.qcow2
+*.vdi
+*.vmdk
+/installer/screenshots/
+
+# The upstream book is linked in the build guide.
+/lfs-*.html

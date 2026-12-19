@@ -29,7 +29,7 @@ xorriso -osirrox on -indev "$base" -extract /boot/initramfs.img old.gz
 # Copy boot tools and device nodes archive-to-archive, without mknod or root.
 bsdtar -cf base.cpio --format newc --exclude zackinstaller --exclude init @old.gz
 "$src/package-installer.sh" "$work/zackinstaller"
-install -m755 "$src/../live-boot/zack-live-init.sh" init
+install -m755 "$src/../system/live/zack-live-init.sh" init
 bsdtar -cf - --format newc --uid 0 --gid 0 @base.cpio init zackinstaller |
     gzip -n > initramfs.img
 

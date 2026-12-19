@@ -1,0 +1,116 @@
+# Build and test ZackOS
+
+Use x86-64 Linux. From the repository root, run `cd installer` before the commands below. The [base system](../base/) scripts are only needed to rebuild Linux From Scratch.
+
+## Run the local checks
+
+Install the [test dependencies](../.github/workflows/desktop-checks.yml) for GTK, Xvfb, i3, QEMU and the boot splash. Run the power checks separately because their filename uses a hyphen.
+
+```sh
+/usr/bin/python3 tests/test-power.py
+xvfb-run -a -s '-screen 0 800x600x24' /usr/bin/python3 -m unittest discover -v -s tests
+```
+
+## Refresh the installer and desktop
+
+For UI changes, download the [original v5.11 ISO parts](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.11-system-tools) with their two checksum files. Join and verify them using the [same commands as v5.12](../README.md#get-the-iso) in a separate, empty directory. The refresh script accepts only the v5.11 image with SHA-256 `28c57229d7ef9fa854c5b233a4ff74d467b2a805e46b4c05f6ef8e8d38a0295e`.
+
+Copy that image into `installer/` as `ZackOS-i3.iso` or pass its absolute path to the script below.
+This build runs without root or a network connection once the dependencies
+are installed. On Debian and Ubuntu, install `xorriso`, `libarchive-tools`,
+`build-essential`, `pkg-config`, `libdrm-dev`, `libpng-dev` and `zlib1g-dev`.
+
+```sh
+./refresh-iso.sh ZackOS-i3.iso ZackOS-dev.iso
+```
+
+The script verifies the input checksum and requires a new output path.
+It rebuilds the installer, live init, desktop defaults, boot splash and
+GRUB artwork. It reuses the kernel, base system and offline Nix packages.
+The output targets x86-64 BIOS and UEFI. It omits the original Apple
+HFS+ hybrid layout. Use the full build for kernel, system tool or package changes.
+
+## Rebuild the kernel and base system
+
+Install the [image build dependencies](../.github/workflows/vm-image.yml)
+and join the seven [v5.8 ISO parts](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.8-i3-live-installer)
+in order as `v58.iso`. Use a new output filename. The remaster script checks
+the base checksum, reuses its offline desktop packages and builds one kernel
+for the ISO and installed system. Building needs network access for sources
+and root privileges to preserve ownership and device nodes.
+
+```sh
+sudo ./remaster-iso.sh v58.iso ZackOS-dev.iso
+```
+
+The full build uses Zstandard level 9 by default. Set
+`ZACKOS_ZSTD_LEVEL=12` to use the previous compression level.
+
+To refresh desktop packages, install Nix with a `nixpkgs` channel and
+`tar2sqfs` from squashfs-tools-ng. Use fresh paths for both outputs.
+
+```sh
+./live/build-desktop.sh desktop.img
+sudo ./remaster-iso.sh v58.iso ZackOS-custom.iso desktop.img
+```
+
+To reuse a stock i3 installation, pass `/nix/var/nix/profiles/default` as
+the second argument to `build-desktop.sh`. For a separate packaging host,
+run `./live/export-desktop.sh > desktop.tar` on the Nix machine. Copy the
+archive only after that command succeeds, then use
+`SOURCE_DATE_EPOCH=1 tar2sqfs -q -s -c gzip -X level=5 -j 4 desktop.img < desktop.tar` on the host.
+
+With a v5.7 base, the remaster script builds a fresh desktop by default.
+Pass `--console-only` as its third argument for a smaller text installer.
+For a full base rebuild, set `ZACKOS_DESKTOP_IMAGE` to the absolute desktop
+image path when running `build_installer_iso.sh`.
+
+## Check the VM
+
+[The v5.12 release checks](v5.12.md) cover both BIOS and UEFI. The [full VM workflow](../.github/workflows/vm-checks.yml) also covers additional graphics adapters and VirtualBox.
+
+With QEMU 6.1 or later, `qemu-img` and Python’s Pillow installed, check that the installer opens
+offline as `live` and leaves a blank VM disk untouched. The check waits
+for the welcome page to render before saving a screenshot.
+
+```sh
+python3 test-live-installer.py ZackOS-dev.iso --screenshot installer.png
+```
+
+To check installation, sign-in and restart on a **temporary** VM disk,
+run the following command. It opens the GTK installer and submits an i3
+installation as the live user through the installer service. It checks
+the selected init system on both boots and captures the installer, sign-in,
+launcher and Kitty. The installer has 90 minutes with TCG and 15 minutes
+with KVM. Use `--install-timeout SECONDS` to override the limit.
+For UEFI, install OVMF and replace `bios` with `uefi`. Add `--offline` to
+remove the QEMU network adapter throughout the test. The curl and Wget
+checks use an HTTP server on the guest’s loopback interface.
+
+```sh
+python3 test-vm-install.py ZackOS-dev.iso qemu virtio bios --accel tcg --output screenshots
+```
+
+For a powered-off BIOS i3 disk in qcow2 format, install Python’s `pexpect`,
+substitute your username and enter the installed root password when prompted.
+The test uses a disposable snapshot to check
+authentication, the panel, launcher, Kitty, Zsh, Firefox, Thunar and logout.
+Add `--first-boot` to check that the installer’s handoff marker is absent.
+
+```sh
+python3 test-i3-boot.py zackos.qcow2 --user zack
+```
+
+## Boot artwork
+
+Edit `branding/zackos.svg` to change the logo installed at
+`/usr/share/pixmaps/zackos.svg`. With Pillow, NumPy, Inkscape and DejaVu
+Sans Mono installed, run `python3 branding/render-artwork.py` to regenerate
+the desktop, login and GRUB artwork. Use Inkscape and ImageMagick to
+rebuild the Linux splash image. `boot/splash.c` draws the animation.
+
+```sh
+inkscape branding/zackos.svg -o /tmp/zackos-logo.png
+convert /tmp/zackos-logo.png -resize 440x -background '#10191c' -gravity center \
+  -extent 800x600 -alpha remove -alpha off -strip PNG24:branding/splash.png
+```

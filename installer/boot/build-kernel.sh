@@ -12,7 +12,7 @@ curl -fLsS --retry 3 "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$versio
 echo 'ea43491bc7ace1e414b3b2d957f8cf96e7049155123f0acce798accf8da1acba  linux.tar.xz' | sha256sum -c -
 tar xf linux.tar.xz
 cd "linux-$version"
-cp "$src/kernel-configs/config-$version-lfs-12.4-bochs-drm.config" .config
+cp "$src/system/kernel/config-$version-lfs-12.4-bochs-drm.config" .config
 make olddefconfig
 for symbol in DRM_VIRTIO_GPU DRM_VMWGFX DRM_VBOXVIDEO DRM_BOCHS EFI_STUB EFI_PARTITION VFAT_FS SQUASHFS OVERLAY_FS BLK_DEV_LOOP ISO9660_FS; do
     grep -qx "CONFIG_$symbol=y" .config || { echo "Missing built-in $symbol" >&2; exit 1; }

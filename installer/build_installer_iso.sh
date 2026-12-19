@@ -1,7 +1,5 @@
 #!/bin/bash
-# ZackOS installer-ISO rebuild - fully self-contained, idempotent-ish.
-# Re-run this same script after any sandbox revert; it re-downloads/rebuilds
-# everything from GitHub + the v4.2 release, no manual steps needed.
+# Rebuild the installer ISO from the v4.2 base on a dedicated build host.
 set -eo pipefail
 WORK=/app/installer_work
 INSTALLER_SRC=$(cd "$(dirname "$0")" && pwd)
@@ -39,7 +37,7 @@ mkdir -p initrd_work
 gzip -dc iso_layout/boot/initramfs.img > initrd.cpio
 (cd initrd_work && cpio -idm --quiet < ../initrd.cpio)
 rm initrd.cpio
-cp "$INSTALLER_SRC/../live-boot/zack-live-init.sh" initrd_work/init
+cp "$INSTALLER_SRC/../system/live/zack-live-init.sh" initrd_work/init
 chmod +x initrd_work/init
 "$INSTALLER_SRC/package-installer.sh" "$WORK/initrd_work/zackinstaller"
 (cd initrd_work && find . -print | cpio -o -H newc --quiet | gzip -9) > iso_layout/boot/initramfs.img
@@ -69,15 +67,10 @@ chmod +x usr/local/bin/zackinstall
 # Installed systems still receive the password selected in ZackInstall.
 chroot "$WORK/rootfs" /bin/sh -c "echo 'root:zackos' | chpasswd"
 
-# Bake in the checkpointed /etc/profile + network-init fixes permanently.
-# These live in git as reference patches (patches/etc-configs/profile,
-# patches/etc-configs/network-init) from the 2026-08-01 fix session but were
-# NEVER actually applied by this build script before now -- confirmed via a
-# live boot test (bare `zackinstall`/`ip addr` both broken: PATH missing
-# /usr/local/{bin,sbin}, ens3 stayed DOWN with no DHCP client running).
-cp "$INSTALLER_SRC/../etc-configs/profile" etc/profile
-cp "$INSTALLER_SRC/../etc-configs/network-init" etc/init.d/network
-cp "$INSTALLER_SRC/../etc-configs/network-init" etc/rc.d/init.d/network
+# Include the command search path and DHCP defaults on the live system.
+cp "$INSTALLER_SRC/../system/etc/profile" etc/profile
+cp "$INSTALLER_SRC/../system/etc/network-init" etc/init.d/network
+cp "$INSTALLER_SRC/../system/etc/network-init" etc/rc.d/init.d/network
 chmod +x etc/init.d/network etc/rc.d/init.d/network
 cd "$WORK"
 

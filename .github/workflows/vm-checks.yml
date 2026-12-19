@@ -30,7 +30,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SELECTED: ${{ inputs.image_run }}
         run: |
-          commit=$(git log -1 --format=%H -- .github/workflows/vm-image.yml patches/kernel-configs patches/live-boot patches/zackos-installer ':!patches/zackos-installer/*.md' ':!patches/zackos-installer/test*.py' ':!patches/zackos-installer/tests/**')
+          commit=$(git log -1 --format=%H -- .github/workflows/vm-image.yml system/kernel system/live installer ':!installer/*.md' ':!installer/test*.py' ':!installer/tests/**')
           if [[ -n $SELECTED ]]; then
             [[ $SELECTED =~ ^[0-9]+$ ]]
             run=$SELECTED
@@ -41,7 +41,7 @@ jobs:
           build=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
           [[ $(jq -r .path <<< "$build") == .github/workflows/vm-image.yml ]]
           source=$(jq -r .head_sha <<< "$build")
-          source_input=$(git log -1 --format=%H "$source" -- .github/workflows/vm-image.yml patches/kernel-configs patches/live-boot patches/zackos-installer ':!patches/zackos-installer/*.md' ':!patches/zackos-installer/test*.py' ':!patches/zackos-installer/tests/**')
+          source_input=$(git log -1 --format=%H "$source" -- .github/workflows/vm-image.yml system/kernel system/live installer ':!installer/*.md' ':!installer/test*.py' ':!installer/tests/**')
           [[ $source_input == "$commit" ]]
           echo "Checking installer build $run"
           gh run watch "$run" --exit-status --interval 30 > /dev/null
@@ -109,9 +109,9 @@ jobs:
           cat ZackOS-i3.iso.part* > ZackOS-i3.iso
           sha256sum -c ZackOS-i3.iso.sha256
           rm ZackOS-i3.iso.part*
-          args=("$GITHUB_WORKSPACE/patches/zackos-installer/test-vm-install.py" ZackOS-i3.iso "$PLATFORM" "$VIDEO" "$FIRMWARE" --init "$INIT" --shutdown "$SHUTDOWN" --output "$RUNNER_TEMP/screens")
+          args=("$GITHUB_WORKSPACE/installer/test-vm-install.py" ZackOS-i3.iso "$PLATFORM" "$VIDEO" "$FIRMWARE" --init "$INIT" --shutdown "$SHUTDOWN" --output "$RUNNER_TEMP/screens")
           if [[ $DESKTOP == plasma-x11 ]]; then
-            sudo /usr/bin/python3 -u "$GITHUB_WORKSPACE/patches/zackos-installer/test-plasma-install.py" ZackOS-i3.iso "$INIT" --memory-mib "$MEMORY_MIB" --output "$RUNNER_TEMP/screens"
+            sudo /usr/bin/python3 -u "$GITHUB_WORKSPACE/installer/test-plasma-install.py" ZackOS-i3.iso "$INIT" --memory-mib "$MEMORY_MIB" --output "$RUNNER_TEMP/screens"
           elif [[ $PLATFORM == virtualbox ]]; then
             sudo /usr/bin/python3 -u "${args[@]}"
           elif [[ $ACCEL == kvm ]]; then
@@ -156,7 +156,7 @@ jobs:
           cat old.part* > v510.iso
           rm old.part*
           echo 'd918815eabe80758fde91d52ce4371b8083bced95076bf4bd7a5dd350ef851f1  v510.iso' | sha256sum -c -
-          sudo /usr/bin/python3 -u "$GITHUB_WORKSPACE/patches/zackos-installer/test-tools-upgrade.py" v510.iso ZackOS-system-tools.iso
+          sudo /usr/bin/python3 -u "$GITHUB_WORKSPACE/installer/test-tools-upgrade.py" v510.iso ZackOS-system-tools.iso
   stage:
     needs: [media, guest, upgrade]
     runs-on: ubuntu-24.04
@@ -201,5 +201,5 @@ jobs:
           cp "$qemu/kitty.png" media/kitty.png
           if [[ -f "$qemu/boot-splash.png" ]]; then cp "$qemu/boot-splash.png" media/boot-splash.png; fi
           cp screens/screen-plasma-runit/plasma-{desktop,launcher,konsole}.png media/
-          tar -chzf media/ZackOS-Orbit-Plasma.tar.gz -C source/patches/zackos-installer/desktop/plasma/share .
+          tar -chzf media/ZackOS-Orbit-Plasma.tar.gz -C source/installer/desktop/plasma/share .
           gh release upload "$TAG" media/* --clobber --repo "$GITHUB_REPOSITORY"
