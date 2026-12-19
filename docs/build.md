@@ -71,7 +71,9 @@ image path when running `build_installer_iso.sh`.
 
 With QEMU 6.1 or later, `qemu-img` and Python’s Pillow installed, check that the installer opens
 offline as `live` and leaves a blank VM disk untouched. The check waits
-for the welcome page to render before saving a screenshot.
+for the welcome page to render before saving a screenshot. Add
+`--small-screen` to verify that the installer fits below the panel at
+640×480.
 
 ```sh
 python3 test-live-installer.py ZackOS-dev.iso --screenshot installer.png
@@ -84,7 +86,9 @@ the selected init system on both boots and captures the installer, sign-in,
 desktop, Applications menu, Kitty prompt and a manual Fastfetch run.
 The installer has 90 minutes with TCG and 15 minutes
 with KVM. Use `--install-timeout SECONDS` to override the limit.
-For UEFI, install OVMF and replace `bios` with `uefi`. Add `--offline` to
+For UEFI, install OVMF and replace `bios` with `uefi`. With VirtIO graphics,
+`--move-to-sata` checks the installed disk on a separate Q35 motherboard
+with a SATA controller and its own firmware settings. Add `--offline` to
 remove the QEMU network adapter throughout the test. The curl and Wget
 checks use an HTTP server on the guest’s loopback interface.
 

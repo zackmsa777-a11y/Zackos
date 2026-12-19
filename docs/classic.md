@@ -20,7 +20,7 @@ See [desktop settings](../installer/README.md#desktop-and-system-settings) to us
 
 ## Install from the ISO
 
-Open **Applications → Install ZackOS**. For an offline graphical installation choose **i3**. A new installation erases the entire selected disk. Check its model, capacity and device path on the review screen.
+Open **Applications → Install ZackOS**. The [640×480 layout](images/classic/compact-welcome.png) keeps the panel visible on small displays. For an offline graphical installation choose **i3**. A new installation erases the entire selected disk. Check its model, capacity and device path on the review screen.
 
 [Welcome](images/classic/live-installer.png) · [Disk review](images/classic/review.png) · [Startup](images/classic/boot-splash.png) · [Sign in](images/classic/login.png) · [Installed applications](images/classic/launcher.png) · [Installation guide](../installer/README.md)
 

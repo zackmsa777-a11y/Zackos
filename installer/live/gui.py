@@ -21,6 +21,15 @@ DESKTOPS = {"i3": "i3 desktop", "none": "Console only", "plasma-x11": "KDE Plasm
 INITS = {"runit": "runit", "sysvinit": "SysVinit"}
 
 
+def window_size(monitor):
+    area = monitor.get_workarea()
+    # i3 centers floating windows on the whole output. The 30px dock can
+    # map after this window, so GTK's work area alone cannot reserve it.
+    panel_height = 30
+    height = min(area.height, monitor.get_geometry().height - 2 * panel_height)
+    return min(680, area.width - 24), min(476, height - 24)
+
+
 def request(action, **fields):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(4)
@@ -78,9 +87,9 @@ class Wizard(Gtk.ApplicationWindow):
         self.set_decorated(False)
         self.set_position(Gtk.WindowPosition.CENTER)
         display = Gdk.Display.get_default()
-        rect = (display.get_primary_monitor() or display.get_monitor(0)).get_workarea()
-        self.compact = rect.width < 700 or rect.height < 520
-        self.set_default_size(min(680, rect.width-24), min(476, rect.height-24))
+        width, height = window_size(display.get_primary_monitor() or display.get_monitor(0))
+        self.compact = width < 680 or height < 476
+        self.set_default_size(width, height)
         self.page = 0
         self.disk = None
         self.phase = "ready"

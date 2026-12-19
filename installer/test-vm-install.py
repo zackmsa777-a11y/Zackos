@@ -168,9 +168,18 @@ class Qemu:
                 "-nic", "none" if getattr(opt, "offline", False) else nic,
                 "-serial", f"unix:{self.serial},server=on,wait=on",
                 "-monitor", f"unix:{self.monitor},server=on,wait=off"]
+        if getattr(opt, "small_screen", False):
+            args += ["-global", "virtio-vga.xres=640", "-global", "virtio-vga.yres=480"]
         if opt.firmware == "uefi":
+            nvram = self.vars
+            if not iso and opt.move_to_sata:
+                # The disk has moved to a new Q35 motherboard. Reusing the
+                # old PC firmware's boot order can put its shell before SATA.
+                nvram = self.work / "OVMF_Q35_VARS.fd"
+                if not nvram.exists():
+                    shutil.copyfile(self.code.with_name("OVMF_VARS_4M.fd"), nvram)
             args += ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={self.code}",
-                     "-drive", f"if=pflash,unit=1,format=raw,file={self.vars}"]
+                     "-drive", f"if=pflash,unit=1,format=raw,file={nvram}"]
         if iso:
             args += ["-cdrom", str(iso), "-boot", "order=c" if boot_from_disk else "once=d"]
         print("Starting QEMU", "live ISO" if iso and not boot_from_disk else "installed disk", flush=True)
@@ -324,12 +333,20 @@ def check_live_desktop(vm, live, screenshot):
     if getattr(vm.options, "offline", False):
         check_no_nic(live)
     live.wait("pgrep -xu live i3 && "
+              "xdotool search --onlyvisible --name '^ZackOS Panel$' getwindowgeometry --shell | grep -qx HEIGHT=30 && "
               "win=$(xdotool search --onlyvisible --name '^Install ZackOS$' | head -1) && "
               'test -n "$win" && '
               'test "$(ps -o uid= -p "$(xdotool getwindowpid "$win")" | xargs)" = "$(id -u live)"',
               timeout=180 if live.tcg else 90)
-    # Wait for the light page and both action labels.
-    capture_rendered(vm, screenshot, {"#303438": 60000, "#f3f4f5": 50000, "#253848": 100})
+    # Wait for the light page, both action labels and the panel.
+    capture_rendered(vm, screenshot, {"#303438": 15000, "#202428": 4000, "#f3f4f5": 50000, "#253848": 100})
+    screen = tuple(map(int, live.run("xdotool getdisplaygeometry").split()))
+    if getattr(vm.options, "small_screen", False):
+        assert screen == (640, 480), screen
+    geometry = live.run("xdotool search --onlyvisible --name '^Install ZackOS$' getwindowgeometry --shell")
+    box = dict(line.split("=", 1) for line in geometry.splitlines())
+    x, y, width, height = (int(box[key]) for key in ("X", "Y", "WIDTH", "HEIGHT"))
+    assert x >= 0 and y >= 30 and x + width <= screen[0] and y + height <= screen[1], (box, screen)
 
 
 def check_no_nic(guest):

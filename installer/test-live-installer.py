@@ -17,8 +17,10 @@ def main():
     parser.add_argument("iso", type=Path)
     parser.add_argument("--screenshot", type=Path, help="save the live user's installer screenshot as a PNG")
     parser.add_argument("--accel", choices=("tcg", "kvm"), default="tcg")
+    parser.add_argument("--small-screen", action="store_true", help="Check the installer below the panel at 640x480")
     args = parser.parse_args()
-    opts = SimpleNamespace(video="virtio", firmware="bios", accel=args.accel, offline=True)
+    opts = SimpleNamespace(video="virtio", firmware="bios", accel=args.accel, offline=True,
+                           small_screen=args.small_screen)
     with tempfile.TemporaryDirectory() as temp:
         vm = VM["Qemu"](Path(temp), opts)
         try:

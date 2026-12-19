@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 from threading import Event
+from types import SimpleNamespace
 import time
 import unittest
 from unittest.mock import call, patch
@@ -22,6 +23,25 @@ if HAS_DISPLAY:
 
 DISK = {"path": "/dev/test", "model": "Test disk", "bytes": 32 << 30,
         "identity": ["0:0", 32 << 30, "test", "1"]}
+
+
+@unittest.skipUnless(HAS_DISPLAY, "requires GTK 3 and a display")
+class GeometryTests(unittest.TestCase):
+    def test_centered_wizard_clears_panel_in_either_startup_order(self):
+        for width, height in ((640, 480), (800, 540), (800, 600), (1280, 800)):
+            for dock in (0, 30):
+                with self.subTest(screen=(width, height), panel=dock):
+                    monitor = SimpleNamespace(
+                        get_workarea=lambda: SimpleNamespace(width=width, height=height-dock),
+                        get_geometry=lambda: SimpleNamespace(height=height),
+                    )
+                    w, h = gui.window_size(monitor)
+                    self.assertGreaterEqual((height - h) // 2, 30 + 12)
+                    self.assertGreaterEqual((width - w) // 2, 12)
+                    if height >= 600:
+                        self.assertEqual((w, h), (680, 476))
+                    if height == 480:
+                        self.assertEqual((w, h), (616, 396))
 
 
 @unittest.skipUnless(HAS_DISPLAY, "requires GTK 3 and a display")
