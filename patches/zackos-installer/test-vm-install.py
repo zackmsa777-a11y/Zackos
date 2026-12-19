@@ -224,6 +224,7 @@ class Qemu:
 class VBox:
     def __init__(self, work, options):
         self.work = work
+        self.options = options
         self.name = "ZackOS-" + secrets.token_hex(3)
         self.serial = work / "serial.sock"
         disk = work / "disk.vdi"
@@ -314,6 +315,8 @@ def capture_rendered(vm, path, minimum_pixels, timeout=45):
 
 
 def check_live_desktop(vm, live, screenshot):
+    if getattr(vm.options, "offline", False):
+        check_no_nic(live)
     live.wait("pgrep -xu live i3 && "
               "win=$(xdotool search --onlyvisible --name '^Install ZackOS$' | head -1) && "
               'test -n "$win" && '
@@ -323,6 +326,22 @@ def check_live_desktop(vm, live, screenshot):
     capture_rendered(vm, screenshot, {"#f7f8f3": 50000, "#1b372f": 100})
 
 
+def check_no_nic(guest):
+    # Loopback and software-only interfaces do not have a device link.
+    guest.run('for device in /sys/class/net/*/device; do test ! -e "$device"; done')
+
+
+def check_boot(disk, opt):
+    # Compare the actual executable, following any links into the Nix store.
+    executable = '"$(command -v runit)"' if opt.init == "runit" else "/sbin/init"
+    disk.run(f"test /proc/1/exe -ef {executable}")
+    if opt.offline:
+        check_no_nic(disk)
+    else:
+        disk.wait("ip -4 route show default | grep -q '^default'")
+    disk.wait("test -S /run/zackos-power/control && pgrep -x acpid")
+
+
 def check_console_terminals(disk):
     print(disk.run("test \"$(ps -p $$ -o tty= | xargs)\" = ttyS0; "
                    "ps -C agetty -o tty=,args= | grep -E '^[[:space:]]*tty1[[:space:]].*agetty .*tty1'"))
@@ -330,7 +349,7 @@ def check_console_terminals(disk):
 
 def install_as_live(live, desktop, init, root_pass, user_pass, install_timeout=None):
     if install_timeout is None:
-        install_timeout = 1800 if live.tcg else 900
+        install_timeout = 5400 if live.tcg else 900
     # Leave time for startup, disk discovery and the final status reply.
     host_timeout = install_timeout + (120 if live.tcg else 50)
     live.write_script((HERE / "tests/install-as-live.py").read_text(), "/tmp/zack-test-install.py")
@@ -412,6 +431,7 @@ def check_vm(vm, opt):
         if grab:
             grab.join(5)
     disk.run(firmware)
+    check_boot(disk, opt)
     check_system_tools(disk, root_pass, user_pass)
     digest = disk.run("sha256sum /boot/vmlinuz-* | cut -d' ' -f1")
     assert digest == kernel, (digest, kernel)
@@ -420,7 +440,6 @@ def check_vm(vm, opt):
         assert disk.run("findmnt -no SOURCE /") == "/dev/sda1"
     print(disk.run("findmnt /; uname -r; id tester; if [ -d /sys/firmware/efi ]; then "
                    "test -s /boot/efi/EFI/BOOT/BOOTX64.EFI; findmnt /boot/efi; fi"))
-    disk.wait("ip -4 route show default | grep -q '^default' && test -S /run/zackos-power/control && pgrep -x acpid")
     disk.wait("xdotool search --onlyvisible --class lightdm-gtk-greeter && grep -q 'Prompt greeter with' /var/log/lightdm/lightdm.log")
     # Enabled login button and form border.
     capture_rendered(vm, opt.output / "login.png", {"#d8ff62": 4000, "#739189": 200})
@@ -454,7 +473,7 @@ def check_vm(vm, opt):
                      b"enter stage: /etc/runit/1", b"INIT: version"), 360 if tcg else 180)
         disk.login(root_pass, DISK_AUTH)
         assert disk.run("cat /proc/sys/kernel/random/boot_id") != boot_id, "The VM did not restart"
-        disk.wait("test -S /run/zackos-power/control && pgrep -x acpid")
+        check_boot(disk, opt)
         if opt.init == "runit":
             check_console_terminals(disk)
     if opt.shutdown == "acpi":
@@ -474,14 +493,18 @@ def main():
     parser.add_argument("firmware", choices=("bios", "uefi"))
     parser.add_argument("--init", choices=("runit", "sysvinit"), default="runit")
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
+    parser.add_argument("--offline", action="store_true",
+                        help="Remove the QEMU network adapter for installation, first boot and reboot")
     parser.add_argument("--install-timeout", type=int, metavar="SECONDS",
-                        help="Guest installation timeout (default: 1800 with QEMU TCG, 900 otherwise)")
+                        help="Guest installation timeout (default: 5400 with QEMU TCG, 900 otherwise)")
     parser.add_argument("--shutdown", choices=("user", "acpi"), default="user")
     parser.add_argument("--move-to-sata", action="store_true", help="Install on VirtIO, then boot the disk on SATA")
     parser.add_argument("--output", type=Path, required=True)
     opt = parser.parse_args()
     if opt.install_timeout is not None and opt.install_timeout <= 0:
         parser.error("--install-timeout must be a positive integer")
+    if opt.offline and opt.platform != "qemu":
+        parser.error("--offline requires QEMU")
     opt.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="zackvm-") as folder:
         vm = (Qemu if opt.platform == "qemu" else VBox)(Path(folder), opt)

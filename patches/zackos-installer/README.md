@@ -248,19 +248,24 @@ python3 test-live-installer.py ZackOS-dev.iso --screenshot installer.png
 ```
 
 To check installation, sign-in and restart on a **temporary** VM disk,
-run the following command. It captures the installer, sign-in, launcher
-and Kitty. Allow more time on slower machines with `--install-timeout 5400`.
-The default install timeout is 30 minutes with TCG and 15 minutes with KVM.
-For UEFI, install OVMF and replace `bios` with `uefi`.
+run the following command. It opens the GTK installer and submits an i3
+installation as the live user through the installer service. It checks
+the selected init system on both boots and captures the installer, sign-in,
+launcher and Kitty. The installer has 90 minutes with TCG and 15 minutes
+with KVM. Use `--install-timeout SECONDS` to override the limit.
+For UEFI, install OVMF and replace `bios` with `uefi`. Add `--offline` to
+remove the QEMU network adapter throughout the test. The curl and Wget
+checks use an HTTP server on the guest’s loopback interface.
 
 ```sh
 python3 test-vm-install.py ZackOS-dev.iso qemu virtio bios --accel tcg --output screenshots
 ```
 
-For a powered-off i3 disk, install Python’s `pexpect`, substitute your
-username and enter the installed root password when prompted. The test uses a disposable snapshot to check
+For a powered-off BIOS i3 disk in qcow2 format, install Python’s `pexpect`,
+substitute your username and enter the installed root password when prompted.
+The test uses a disposable snapshot to check
 authentication, the panel, launcher, Kitty, Zsh, Firefox, Thunar and logout.
-Add `--first-boot` to check that the installer’s handoff marker was cleared.
+Add `--first-boot` to check that the installer’s handoff marker is absent.
 
 ```sh
 python3 test-i3-boot.py zackos.qcow2 --user zack
