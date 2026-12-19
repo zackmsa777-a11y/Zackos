@@ -1,7 +1,8 @@
-"""Exercise VM screenshot selection with synthetic frames and a virtual clock."""
+"""Check VM setup and screenshot selection without booting a guest."""
 import importlib.util
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -18,6 +19,41 @@ if Image is not None:
     spec = importlib.util.spec_from_file_location("plasma_install", script.with_name("test-plasma-install.py"))
     plasma_install = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plasma_install)
+
+
+@unittest.skipUnless(Image, "requires Pillow")
+class FirmwareTests(unittest.TestCase):
+    def test_moved_disk_uses_the_new_motherboards_own_boot_order(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", OVMF_DIR=folder), \
+                patch.object(vm_install, "call"), patch.object(vm_install.subprocess, "Popen") as launch:
+            root = Path(folder)
+            template = root / "OVMF_VARS_4M.fd"
+            template.write_bytes(b"default")
+            options = SimpleNamespace(firmware="uefi", video="virtio", move_to_sata=True, accel="tcg")
+            vm = vm_install.Qemu(root, options)
+            self.addCleanup(vm.close)
+
+            def start(*args, **kwargs):
+                vm.serial.touch()
+                return Mock(**{"poll.return_value": None})
+
+            launch.side_effect = start
+
+            def boot(iso=None):
+                vm.boot(iso)
+                args = launch.call_args.args[0]
+                drive = next(arg for arg in args if arg.startswith("if=pflash,unit=1,"))
+                return Path(drive.split("file=", 1)[1])
+
+            original = boot(root / "installer.iso")
+            original.write_bytes(b"PC boot order")
+            moved = boot()
+            self.assertNotEqual(moved, original)
+            self.assertEqual(moved.read_bytes(), b"default")
+            moved.write_bytes(b"Q35 boot order")
+            self.assertEqual(boot().read_bytes(), b"Q35 boot order")
+            self.assertEqual(original.read_bytes(), b"PC boot order")
+            self.assertEqual(template.read_bytes(), b"default")
 
 
 @unittest.skipUnless(Image, "requires Pillow")

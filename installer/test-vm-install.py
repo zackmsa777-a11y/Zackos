@@ -152,8 +152,9 @@ class Qemu:
         if options.firmware == "uefi":
             ovmf = Path(os.environ.get("OVMF_DIR", "/usr/share/OVMF"))
             self.code = str(ovmf / "OVMF_CODE_4M.fd").replace(",", ",,")
+            self.vars_template = ovmf / "OVMF_VARS_4M.fd"
             self.vars = work / "OVMF_VARS.fd"
-            shutil.copyfile(ovmf / "OVMF_VARS_4M.fd", self.vars)
+            shutil.copyfile(self.vars_template, self.vars)
 
     def boot(self, iso=None, *, boot_from_disk=False):
         opt = self.options
@@ -177,7 +178,7 @@ class Qemu:
                 # old PC firmware's boot order can put its shell before SATA.
                 nvram = self.work / "OVMF_Q35_VARS.fd"
                 if not nvram.exists():
-                    shutil.copyfile(self.code.with_name("OVMF_VARS_4M.fd"), nvram)
+                    shutil.copyfile(self.vars_template, nvram)
             args += ["-drive", f"if=pflash,unit=0,format=raw,readonly=on,file={self.code}",
                      "-drive", f"if=pflash,unit=1,format=raw,file={nvram}"]
         if iso:
