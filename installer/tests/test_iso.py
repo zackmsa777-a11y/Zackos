@@ -23,7 +23,7 @@ class MediaTests(unittest.TestCase):
             ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.iso*", "*.img",
                                             "*.qcow2", "*.tar.*", "tests")
             shutil.copytree(INSTALLER, src, symlinks=True, ignore=ignore)
-        # Exercise staging without Zig, downloads or the static graphics toolchain.
+        # Only the filenames matter here. The session test runs the real OxWM build.
         oxwm = src / "oxwm/package.sh"
         oxwm.write_text('#!/bin/sh\necho window-manager > "$1/oxwm"\n')
         builder = src / "boot/build-splash.sh"
@@ -81,8 +81,8 @@ class MediaTests(unittest.TestCase):
         payload = self.work / "media/payload"
         self.assertIn('exec python3 /usr/local/lib/zackos-installer/zackinstall.py "$@"',
                       (payload / "zackinstall").read_text().splitlines())
-        # A fresh interpreter excludes the checkout, PYTHONPATH and modules
-        # already imported by other tests. Leave all entry points unstarted.
+        # Run imports in isolation. A module left over from another test
+        # could hide a missing file on the ISO.
         check = """
 from importlib import import_module
 from pathlib import Path

@@ -32,8 +32,7 @@ echo "rootfs size: $(du -sh rootfs | cut -f1)"
 echo "=== [4b/9] install ZackOS live persistence init ==="
 rm -rf initrd_work
 mkdir -p initrd_work
-# The base image ships a gzip-compressed cpio initramfs. Replace only its
-# early userspace init; kernel and the rest of the live image stay untouched.
+# Keep the base image's boot tools and device nodes when swapping in our init.
 gzip -dc iso_layout/boot/initramfs.img > initrd.cpio
 (cd initrd_work && cpio -idm --quiet < ../initrd.cpio)
 rm initrd.cpio
@@ -63,8 +62,8 @@ mkdir -p usr/local/lib/zackos-installer usr/local/bin
 cp -R "$WORK/initrd_work/zackinstaller/." usr/local/lib/zackos-installer/
 cp "$INSTALLER_SRC/zackinstall" usr/local/bin/
 chmod +x usr/local/bin/zackinstall
-# Testing-only live login so QEMU/serial verification can reach ZackInstall.
-# Installed systems still receive the password selected in ZackInstall.
+# The serial tests need a known login on the ISO. Setup sets a fresh root
+# password on the installed disk.
 chroot "$WORK/rootfs" /bin/sh -c "echo 'root:zackos' | chpasswd"
 
 # Include the command search path and DHCP defaults on the live system.

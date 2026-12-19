@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the optional window manager on the ISO host. No Nix downloads at install time.
+# Build OxWM here so the installer works with the network cable unplugged.
 set -euo pipefail
 umask 022
 here=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -46,18 +46,18 @@ out=$(realpath -- "$out")
 src="$work/oxwm-0.14.0"
 mkdir "$src"
 tar -xzf "$cache/oxwm-0.14.0.tar.gz" --strip-components=1 -C "$src" --exclude='*/images'
-# Use the same local dependency layout as upstream's build.zig.zon.nix.
+# Zig looks up Lua by this hash. Match the directory in upstream's build.zig.zon.nix.
 lua="$src/deps/N-V-__8AAKEzFAAA695b9LXBhUSVK5MAV_VKSm1mEj3Acbze"
 mkdir -p "$lua"
 tar -xzf "$cache/lua-5.4.8.tar.gz" --strip-components=1 -C "$lua"
 install -m755 "$here/build.sh" "$src/build-zackos.sh"
-# Ship corresponding sources, including Lua and the exact build command.
+# Pack the sources before Zig fills the tree with build output.
 tar -C "$work" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     -cJf "$out/source.tar.xz" oxwm-0.14.0
 cd "$src"
 ./build-zackos.sh
 install -m755 zig-out/bin/oxwm "$out/oxwm"
-# The desktop supplies a manual for its key bindings. Upstream's is in source.tar.xz.
+# Our shortcuts differ from upstream's. Keep their manual in the source archive.
 install -m644 LICENSE templates/oxwm.lua "$out/"
 sed -n '/^\* Copyright (C) .*Lua.org/,/^\*\*\*\*/p' "$lua/src/lua.h" > "$out/LICENSE.lua"
 test -s "$out/LICENSE.lua"

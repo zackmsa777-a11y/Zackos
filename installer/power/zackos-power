@@ -106,12 +106,12 @@ class PowerServer(socketserver.UnixStreamServer):
         if self.pending:
             delay = self.pending["at"] - time.time()
             if delay > 0:
-                # Check for wall-clock adjustments only while a shutdown is scheduled.
+                # The clock can jump while we're waiting for a scheduled shutdown.
                 return min(delay, 5)
             reboot = self.pending["action"] == "reboot"
             args = (["/usr/local/bin/runit-init", "6" if reboot else "0"] if init == "runit"
                     else ["/sbin/shutdown", "-r" if reboot else "-h", "now"])
-            # Detach before SysV stops this service. runit-init signals PID 1.
+            # SysV stops this service during shutdown. Its child has to outlive us.
             try:
                 self.issued = subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL)
             except OSError as exc:
@@ -125,7 +125,7 @@ class PowerServer(socketserver.UnixStreamServer):
             if code:
                 self.failure = f"Power command failed with exit code {code}."
                 self.issued = None
-        # Wait for a client without periodic wake-ups when idle.
+        # No timer pending. Sleep until somebody connects.
         return None
 
 

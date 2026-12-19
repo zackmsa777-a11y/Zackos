@@ -32,14 +32,14 @@ media=()
 if (( $# == 2 )); then
     iso=$2
     [[ -f $iso && -r $iso && -s $iso ]] || fail "Expected a readable, nonempty installer ISO at $iso"
-    # Treat names as local paths and escape commas in QEMU's -drive syntax.
+    # QEMU reads commas as option separators, even in the middle of a filename.
     [[ $iso == /* ]] || iso=./$iso
     media=(-drive "file=${iso//,/,,},format=raw,media=cdrom,readonly=on,if=ide,index=2" -boot once=d)
 fi
 
 command -v qemu-system-x86_64 >/dev/null || fail "Install qemu-system-x86_64 to start ZackOS."
 if [[ $1 == --try ]]; then
-    # QEMU keeps writes in a temporary overlay across guest reboots.
+    # The installer reboots the guest. Keep the temporary disk until QEMU exits.
     drive="file.driver=null-co,file.read-zeroes=on,file.size=24G,format=raw,snapshot=on"
     echo "Temporary VM. Closing QEMU discards the entire 24 GiB disk." >&2
 else
@@ -55,7 +55,7 @@ else
     drive="file=${disk//,/,,},format=qcow2"
 fi
 
-# A nested VM may expose /dev/kvm without allowing KVM. Let QEMU retry with TCG.
+# Seeing /dev/kvm inside a VM doesn't mean we can use it. Leave TCG as a fallback.
 accel=tcg
 if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
     accel=kvm:tcg

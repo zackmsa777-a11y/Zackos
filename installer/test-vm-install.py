@@ -52,8 +52,8 @@ class Serial:
 
     def login(self, password, auth):
         issue = self.until(b"login:", 360 if self.tcg else 200)
-        # agetty writes the hostname just before the prompt. PAM also prints
-        # "Last login:" on subsequent logins, including after reboot.
+        # PAM prints "Last login:" too. Match the hostname so we can tell
+        # when agetty is asking us to log in again.
         host = re.search(r"([\w.()-]+)$", issue)
         prompt = (host[1].encode() + b" login:") if host else b"login:"
         responses = []
@@ -111,8 +111,8 @@ class Serial:
 
     def run(self, body, timeout=40):
         self.write_script("set -e\n" + body, "/run/zack-test.sh")
-        # The serial console also carries service logs during startup. Frame
-        # the entire reply together and reread the saved output if interrupted.
+        # Boot messages can land in the middle of a reply. If that happens,
+        # read the saved output again without running the command twice.
         reply = "printf '\\nZS%s:%s:ZE\\n' \"$code\" \"$(base64 -w0 /run/zack-test.out)\""
         self.send("bash /run/zack-test.sh >/run/zack-test.out 2>&1; code=$?; " + reply)
         response = self.until(self.prompt, timeout)
@@ -174,8 +174,8 @@ class Qemu:
         if opt.firmware == "uefi":
             nvram = self.vars
             if not iso and opt.move_to_sata:
-                # The disk has moved to a new Q35 motherboard. Reusing the
-                # old PC firmware's boot order can put its shell before SATA.
+                # On Q35 the old boot order can drop us into the UEFI shell
+                # before the firmware even tries the SATA disk.
                 nvram = self.work / "OVMF_Q35_VARS.fd"
                 if not nvram.exists():
                     shutil.copyfile(self.vars_template, nvram)
@@ -279,14 +279,13 @@ class VBox:
 
 
 def capture_boot(vm, path, done):
-    # Poll the actual emulated display and select a rendered splash frame by its palette.
     frame = vm.work / "boot-frame.png"
     while not done.is_set():
         try:
             vm.screen(frame)
             with Image.open(frame) as source:
                 img = source.convert("RGB")
-                # Look for the lime Z and off-white lettering on the static splash.
+                # The lime Z and the off-white letters should both be on screen.
                 if (count_color(img, "#10191c") > img.width * img.height // 2
                         and count_color(img, "#d8ff62") >= 40
                         and count_color(img, "#f4f6ec") >= 16):
@@ -305,7 +304,7 @@ def count_color(frame, color):
 
 
 def capture_rendered(vm, path, minimum_pixels, timeout=45):
-    # X11 can report a mapped window before its first paint reaches the VM display.
+    # X can report a window as mapped while it's still a blank rectangle.
     sample = vm.work / "desktop-frame.png"
     deadline = time.monotonic() + timeout
     previous = None
@@ -316,7 +315,7 @@ def capture_rendered(vm, path, minimum_pixels, timeout=45):
         counts = {color: count_color(frame, color) for color in minimum_pixels}
         ready = all(counts[color] >= minimum for color, minimum in minimum_pixels.items())
         if ready and previous is not None and previous.size == frame.size:
-            # Allow small changes from the pointer, clock and text cursor.
+            # A blinking cursor or a ticking clock shouldn't cost us the screenshot.
             changes = ImageChops.difference(previous, frame).convert("L").histogram()
             if sum(changes[8:]) <= frame.width * frame.height // 500:
                 shutil.copyfile(sample, path)
@@ -356,7 +355,7 @@ def check_no_nic(guest):
 
 
 def check_boot(disk, opt):
-    # Compare the actual executable, following any links into the Nix store.
+    # Follow the symlinks into /nix/store before comparing executables.
     executable = '"$(command -v runit)"' if opt.init == "runit" else "/sbin/init"
     disk.run(f"test /proc/1/exe -ef {executable}")
     if opt.offline:
@@ -384,9 +383,8 @@ def install_as_live(live, desktop, init, root_pass, user_pass, install_timeout=N
 
 
 def password_check(disk, command, password, *, success=True):
-    # Run the command as a child of the user's terminal shell, as in Kitty.
-    # Shadow su -c releases its controlling tty after authentication. If the
-    # shell execs su as session leader, this hangs up the terminal as well.
+    # Keep the shell around to collect the exit status. If it execs su,
+    # su becomes the session leader and can hang up the tty after login.
     tty_command = command + '; result=$?; exit "$result"'
     user_command = "test \"$(id -u)\" -ne 0 && exec script -qe -c " + shlex.quote(tty_command) + " /dev/null"
     disk.send("su -s /bin/sh -c " + shlex.quote(user_command) + " tester; printf '\\nZAUTH=%s\\n' \"$?\"")
@@ -491,7 +489,7 @@ def check_vm(vm, opt):
     capture_rendered(vm, opt.output / "launcher.png", {"#405569": 4500, "#191c1f": 2500})
     disk.run("xdotool key Escape; xdotool key Super_L+Return")
     disk.wait("xdotool search --onlyvisible --class kitty && pgrep -xu tester zsh")
-    # Under software emulation Zsh can start well before Kitty's first GL frame.
+    # Under TCG, Zsh can be ready long before Kitty draws the prompt.
     timeout = 180 if tcg else 45
     capture_rendered(vm, opt.output / "kitty.png", {"#1b1e21": 65000, "#92bbd9": 20, "#c5d2a1": 30},
                      timeout=timeout)
@@ -504,7 +502,7 @@ def check_vm(vm, opt):
         capture_rendered(vm, opt.output / "tag2.png", {"#303438": 100000, "#d8ff62": 45})
         disk.run("xdotool key Super_L+1; xdotool key Super_L+F2")
         disk.wait("xdotool search --onlyvisible --class '[Tt]hunar'")
-        # Open the filesystem so we can distinguish loaded folders from an empty first paint.
+        # Open / so we can wait for the folder icons. A fresh home can be empty.
         disk.wait("xdotool getactivewindow getwindowname | grep -i Thunar")
         disk.run("xdotool key ctrl+l; xdotool type /; xdotool key Return")
         disk.wait("xdotool getactivewindow getwindowname | grep -E '^(/|File System)'")

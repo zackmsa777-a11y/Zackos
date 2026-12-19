@@ -42,7 +42,7 @@ def check(home):
 
 
 def stage(home, directory, wrapper):
-    # Keep the installed Nix GTK runtime and its fast launcher shortcut.
+    # The installed wrapper already knows how to start GTK and talk to the running panel.
     (directory / "panel").mkdir()
     for name in ("main.py", "launcher.py", "panelbar.py", "panel.css", "volume.conf"):
         shutil.copyfile(DESKTOP / "panel" / name, directory / "panel" / name)
@@ -60,7 +60,7 @@ def stage(home, directory, wrapper):
         config += f"\nexec_always --no-startup-id xrdb -nocpp -merge ~/{STATE}/Xresources\n"
     (directory / "i3.conf").write_text(config)
     subprocess.run(["i3", "-C", "-c", directory / "i3.conf"], check=True)
-    # Make all backups before switching the first file. Retain original modes.
+    # Back up every file before changing any of them. Keep the original permissions.
     for name, target in FILES.items():
         os.link(home / name, directory / (target + ".original"), follow_symlinks=False)
         (directory / (target + ".link")).symlink_to(home / STATE / target)
@@ -82,13 +82,13 @@ def restore(home):
             pending.append((original, path))
         elif not (original.is_file() and path.is_file() and not path.is_symlink() and path.samefile(original)):
             raise ValueError(f"Expected a Classic link at {path}. Keeping your settings.")
-    # Leave backups in place until the whole restore can be retried safely.
+    # If the restore stops halfway through, we'll need these backups to try again.
     with tempfile.TemporaryDirectory(dir=state) as staging:
         for original, path in pending:
             link = Path(staging) / original.name
             os.link(original, link, follow_symlinks=False)
             os.replace(link, path)
-    # Save Classic files too, including edits made while using the new theme.
+    # Save any edits made since switching to Classic, too.
     saved = Path(tempfile.mkdtemp(prefix="zackos-classic-saved-", dir=state.parent))
     state.rename(saved)
     for target in FILES.values():

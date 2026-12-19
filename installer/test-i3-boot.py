@@ -45,13 +45,13 @@ def main():
             vm.expect("Password:")
             vm.sendline(password)
             vm.expect(r"# ")
-            # Set a temporary alphanumeric credential inside the disposable snapshot
-            # so HMP keyboard input works with every original password layout.
+            # QEMU sends key names. A hex password works across keyboard layouts,
+            # and the change goes away with the snapshot.
             local_password = secrets.token_hex(12)
             vm.sendline(f"echo {args.user}:{local_password} | chpasswd")
             vm.expect(r"# ")
             def wait_guest(check, timeout=90):
-                # Split the marker so the echoed command cannot satisfy the assertion.
+                # The tty echoes the command. Only the result should contain PASSED_42.
                 vm.sendline(f"for i in $(seq 1 {timeout}); do "
                             f"if ( {check} ) >/dev/null 2>&1; then echo PASSED_$((40+2)); break; fi; sleep 1; done")
                 vm.expect_exact("PASSED_42", timeout=timeout + 10)
@@ -69,7 +69,7 @@ def main():
                 monitor.connect(str(monitor_path))
                 state = "/var/lib/lightdm/.cache/lightdm-gtk-greeter/state"
                 selected = f"grep -qx 'last-user={args.user}' {state}"
-                # Up and Down at the password prompt select real entries in the GTK chooser.
+                # Up and Down still change users while the password box has focus.
                 vm.sendline(f"if ! {selected}; then n=$(wc -l < /etc/passwd); "
                             "xdotool key --repeat $n Up; "
                             f"for i in $(seq 1 $n); do {selected} && break; "

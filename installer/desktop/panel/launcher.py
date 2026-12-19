@@ -29,7 +29,7 @@ def app_icon(app, symbol):
         return styled(Glyph(16), "app-icon")
     theme = Gtk.IconTheme.get_default()
     icon = app.get_icon()
-    # Prefer the bundled symbolic icons. Respect desktop entries for custom apps.
+    # Apps we don't bundle can bring their own icons.
     if symbol and theme.has_icon(symbol):
         icon = Gio.ThemedIcon.new(symbol)
     elif not icon or not theme.lookup_by_gicon(icon, 16, Gtk.IconLookupFlags.USE_BUILTIN):
@@ -154,8 +154,8 @@ class Launcher(Gtk.Window):
             row.set_visible(match)
             if match:
                 self.results.append(row)
-        # Prefer an exact or prefix name match over a keyword hit. Preserve the
-        # default order within each group and leave the widgets in place.
+        # Sorting self.catalog here fucks up the order when you clear the search.
+        # Sort the matches so an app's name beats a keyword.
         if query:
             self.results.sort(key=lambda row: (row.name != query, not row.name.startswith(query)))
         if any(row.order != index for index, row in enumerate(self.results)):
@@ -226,7 +226,7 @@ class Launcher(Gtk.Window):
             self.set_transient_for(panel)
             x, y, width, height = panel.bounds
         else:
-            # OxWM puts Applications on the right of each monitor's bar.
+            # Open under Applications on the monitor the pointer is on.
             display = self.get_display()
             _, px, py = display.get_default_seat().get_pointer().get_position()
             area = display.get_monitor_at_point(px, py).get_geometry()
@@ -239,7 +239,7 @@ class Launcher(Gtk.Window):
         else:
             self.filter()
         available = max(1, height - bar_height - 4)
-        # Keep a stable menu size when searching, scrolling larger catalogs.
+        # Size this once per opening. Otherwise the menu jumps as you type.
         rows = min(12, max(2, len(self.catalog)), max(1, (available - MENU_CHROME) // ROW_HEIGHT))
         self.set_size_request(min(320, width), min(MENU_CHROME + rows * ROW_HEIGHT, available))
         self.opened = True
@@ -253,7 +253,7 @@ class Launcher(Gtk.Window):
         result = self.get_display().get_default_seat().grab(
             self.get_window(), Gdk.SeatCapabilities.ALL_POINTING | Gdk.SeatCapabilities.KEYBOARD,
             True, None, None, None)
-        # OxWM starts the menu on key press and holds the keyboard until release.
+        # Super+D can start us before OxWM lets go of the keyboard. Give it a moment.
         if result == Gdk.GrabStatus.ALREADY_GRABBED and retries:
             GLib.timeout_add(20, self.grab_input, retries - 1)
         elif result != Gdk.GrabStatus.SUCCESS:

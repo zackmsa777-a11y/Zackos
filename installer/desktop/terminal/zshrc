@@ -1,6 +1,6 @@
 # ZackOS interactive shell
 bindkey -e
-# Search history by the text before the cursor with Up and Down.
+# Type the start of an old command, then use Up and Down to find it.
 autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
 zle -N up-line-or-beginning-search
 zle -N down-line-or-beginning-search
@@ -21,11 +21,11 @@ autoload -Uz compinit
 compinit -d "$zsh_cache/zcompdump-$ZSH_VERSION"
 unset zsh_cache
 
-# Zsh re-evaluates these widths on resize. Leave room to type in tiled windows.
+# Leave room for the command even in a narrow tile. Zsh recalculates this on resize.
 PROMPT='%-56(l.%F{6}%20>…>%n@%m%>>%f:.)'
 PROMPT+='%B%-18<…<%~%<<%b %(?..%F{1}[%?]%f )%# '
 
-# Type fastfetch on demand, or set ZACKOS_FASTFETCH=1 in ~/.zshenv.
+# Set ZACKOS_FASTFETCH=1 in ~/.zshenv to run fastfetch when Kitty or Konsole opens.
 if [[ $ZACKOS_FASTFETCH == 1 && -t 0 && -t 1 && -z $ZSH_EXECUTION_STRING && -z $ZACKOS_FETCH_SHOWN &&
       ( -n $KITTY_WINDOW_ID || -n $KONSOLE_VERSION ) ]] &&
    (( $+commands[fastfetch] && COLUMNS >= 40 && LINES >= 9 )); then

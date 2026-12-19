@@ -366,7 +366,7 @@ class MediaTests(unittest.TestCase):
         target.mkdir(parents=True)
         target.chmod(0o1775)
         before = target.stat()
-        # Separate the two packages by more than the old 100-entry batch size.
+        # Copying in batches of 100 would split this pair of hard links.
         for i in range(100):
             (source / f"package-{i}").mkdir()
         other = source / "z-last"
@@ -448,7 +448,7 @@ class MediaTests(unittest.TestCase):
         self.base.mkdir()
         for i in range(128):
             (self.base / f"small-{i}").write_bytes(b"x")
-        # The file contents are only 128 bytes. Their data blocks need 512 KiB.
+        # Each one-byte file still takes up a whole 4 KiB block.
         with self.assertRaises(core.InstallError):
             core.check_capacity({"bytes": 512 * 1024}, bundled=False)
         # Allow room for inodes at the default ext4 ratio.
@@ -457,7 +457,7 @@ class MediaTests(unittest.TestCase):
         core.check_capacity({"bytes": 4 * 1024 * 1024}, bundled=False)
 
     def test_capacity_counts_package_files_and_efi_space(self):
-        # Only the top-level /dev is skipped. Measure files in a temporary directory.
+        # Skip /dev at the root. A package can have real files in its own dev directory.
         dev = self.base / "dev"
         dev.mkdir(parents=True)
         (dev / "ignored").write_bytes(b"x" * 2**20)

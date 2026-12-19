@@ -37,20 +37,7 @@ def log(msg):
 
 
 def wait_for_network(host="cache.nixos.org", attempts=15, delay=2):
-    """Block until DNS resolution for `host` succeeds, or give up.
-
-    BUG FIX (2026-08-08): install_wm() called nix-env immediately after
-    boot, with no wait for dhcpcd to actually finish negotiating a lease
-    and writing /etc/resolv.conf. Reproduced live: nix-env's fetch failed
-    silently with "Could not resolve hostname", link_nix_bins() then found
-    nothing in the Nix store and (since desktop packages were only ever
-    treated as "optional") logged a one-line warning and let the install
-    continue as if nothing was wrong - the user got a fully "successful"
-    install with no i3, no Xorg, no xterm at all. Give the network time to
-    come up and confirm DNS actually resolves before ever trying to fetch
-    packages, so real failures surface as a real error instead of a silent
-    no-op.
-    """
+    """Wait for dhcpcd to set up DNS before asking Nix for packages."""
     import socket
     for attempt in range(1, attempts + 1):
         try:
@@ -93,8 +80,7 @@ def disk_inventory():
     tree = json.loads(subprocess.check_output(["lsblk", "--json", "--bytes", "-o", columns]))
 
     def in_use(node):
-        # A disk backing a mapped volume or RAID array is busy even when
-        # that volume has no mountpoint. Only ordinary partitions are safe.
+        # An unmounted partition can still belong to an active RAID array or a mapped volume.
         return (node.get("ro") or node.get("label") == "ZACKPERSIST" or node.get("fstype") == "iso9660"
                 or any(node.get("mountpoints") or [])
                 or any(child.get("type") != "part" or in_use(child) for child in node.get("children", [])))
@@ -211,13 +197,12 @@ def check_capacity(info, bundled, efi=False):
     sources = [str(base)]
     if bundled:
         sources.append(str(MEDIA_DESKTOP / "nix/store"))
-    # A small file consumes a whole block on the target. Count each path
-    # conservatively, including links, and reserve space for ext4 metadata.
-    # Prune only top-level mounts, never a package's own dev/ or run/.
+    # Skip the live mounts at the top level. A package can have its own dev/ or run/.
+    # Even a one-byte file gets a whole block on ext4. Count each hard link to be safe.
     prune = [arg for name in SKIP_BASE_DIRS for arg in ("-path", str(base / name), "-prune", "-o")]
     sizes = subprocess.check_output(["find", *sources, "-xdev", *prune, "-printf", r"%s\n"]).splitlines()
     blocks = sum(max(1, (int(size) + 4095) // 4096) for size in sizes)
-    # The default ext4 profile also needs one inode per 16 KiB of filesystem.
+    # Tiny files can use up the inodes first. The default is one per 16 KiB.
     needed = max(blocks * 4096, len(sizes) * 16384) * 1.15
     if efi:
         needed += ESP_MIB * 1024**2
@@ -227,7 +212,7 @@ def check_capacity(info, bundled, efi=False):
 
 
 def copy_system(exclude_extra=None):
-    # The graphical live user's home, passwords and mutable overlay stay on the media.
+    # Copying the live overlay would put the live account and its password on disk.
     source = base_source()
     excludes = [*SKIP_BASE_DIRS, "root/persist_test.txt"]
     excludes.extend(name.lstrip("/") for name in (exclude_extra or ()))
@@ -252,12 +237,12 @@ def copy_system(exclude_extra=None):
 
 
 def _copy_desktop_store(source, target):
-    # One traversal preserves hardlinks across packages with a fixed argument list.
+    # Copy the store in one go. Some hard links cross package boundaries.
     store = target.stat()
     try:
         subprocess.run(["cp", "-a", f"{source}/.", f"{target}/"], check=True)
     finally:
-        # cp -a also copies the media directory's metadata onto the base store.
+        # cp -a can change the store directory's owner and mode, even on a partial copy.
         os.chown(target, store.st_uid, store.st_gid)
         target.chmod(store.st_mode & 0o7777)
 
@@ -280,26 +265,13 @@ def chroot_run(cmd):
         dst_path = os.path.join(TARGET, dst)
         if not os.path.ismount(dst_path):
             run(["mount", "--bind", src, dst_path])
-    # BUG FIX (2026-08-08): `mount --bind /dev target/dev` only binds that
-    # single mountpoint - it does NOT carry across /dev/pts, which is its
-    # own separate devpts mount on the live system. Any chroot_run that
-    # allocates a pty (nix-env's own progress/substituter multiplexing
-    # does this for every package it fetches) then fails with "opening
-    # pseudoterminal master: No such device", which install_wm()'s retry
-    # loop dutifully retried 3 times and then correctly hard-failed on -
-    # but the real fix is just giving the chroot a working /dev/pts.
+    # A bind mount of /dev skips /dev/pts. Without it nix-env can't open a pty,
+    # and retrying the download won't fix shit.
     os.makedirs(os.path.join(TARGET, "dev/pts"), exist_ok=True)
     if not os.path.ismount(os.path.join(TARGET, "dev/pts")):
         run(["mount", "--bind", "/dev/pts", os.path.join(TARGET, "dev/pts")])
-    # BUG FIX (2026-08-05): the copied base system's /etc/resolv.conf is
-    # whatever existed at tar-copy time -- often stale/empty, since dhcpcd
-    # writes the live resolv.conf asynchronously. Any chroot_run that needs
-    # network (e.g. `nix-env -iA nixpkgs.runit`) then fails DNS resolution
-    # silently as "unable to download" errors, even though the live env
-    # itself has working network+DNS (confirmed: install FAILED on runit
-    # nix-env fetch, chpst/runitd never installed, while host resolv.conf
-    # had a valid nameserver the whole time). Always resync the live
-    # resolv.conf into the target immediately before every chroot_run.
+    # dhcpcd can finish after we copy the base. Give the chroot the live system's
+    # current nameservers before running anything that might need DNS.
     try:
         shutil.copyfile("/etc/resolv.conf", os.path.join(TARGET, "etc/resolv.conf"))
     except OSError:
@@ -359,29 +331,7 @@ def install_bootloader(disk, part, label="ZACKROOT", esp=None):
 
 
 def write_grub_cfg(part, label="ZACKROOT"):
-    """Write the boot entries and install the optional GRUB graphics setup.
-    The splash configuration keeps a console fallback for text-only machines.
-
-    IMPORTANT - two separate identifiers are needed here, for two
-    different consumers, confirmed the hard way across three broken
-    attempts:
-
-    1. GRUB's own `search` command (finds the filesystem containing
-       /boot so it can load the kernel file) - this DOES understand
-       --fs-uuid natively and works fine. Keep using the filesystem UUID
-       here, read fresh via blkid right before writing the config.
-
-    2. The kernel's root= boot parameter - this system has NO initramfs
-       (confirmed: no `initrd` line below), so there is no udev/mdev to
-       populate /dev/disk/by-uuid or /dev/disk/by-label before the root
-       mount attempt. Plain `root=UUID=...` and `root=LABEL=...` are
-       NOT reliably resolved by the bare kernel without an initramfs -
-       both were tried here and both produced 'VFS: Unable to mount
-       root fs on unknown-block(0,0)'. The one identifier the kernel CAN
-       resolve with no initramfs, straight from the partition table
-       itself (no filesystem superblock scan needed) is PARTUUID. Use
-       that for root=.
-    """
+    """Write GRUB entries with a text fallback if the splash can't load."""
     boot_dir = os.path.join(TARGET, "boot")
     kernels = sorted(
         f for f in os.listdir(boot_dir) if f.startswith("vmlinuz-")
@@ -392,6 +342,8 @@ def write_grub_cfg(part, label="ZACKROOT"):
 
     run("sync", check=False)
 
+    # GRUB finds /boot by filesystem UUID. The installed kernel has no initramfs,
+    # so it needs the PARTUUID straight off the partition table for root=.
     fs_uuid = block_id(part, "UUID")
     partuuid = block_id(part, "PARTUUID")
 
@@ -436,10 +388,8 @@ menuentry "Start ZackOS" {{
 def write_fstab(part, label="ZACKROOT", esp=None):
     fstab_path = os.path.join(TARGET, "etc/fstab")
     with open(fstab_path, "w") as f:
-        # Keep the LFS virtual-filesystem mounts complete: SysVinit's
-        # mountvirtfs service expects /run, devtmpfs, and cgroup2 here.
-        # Without them an installed root booted with the kernel's default
-        # read-only flag stops before getty starts.
+        # SysV's mountvirtfs needs these entries. Leave one out and a read-only
+        # root can stop the boot before there's even a login prompt.
         f.write(f"UUID={block_id(part, 'UUID')}  /  ext4  defaults  1  1\n")
         if esp:
             f.write(f"PARTUUID={block_id(esp, 'PARTUUID')} /boot/efi vfat umask=0077 0 0\n")
@@ -488,16 +438,8 @@ def write_profile(profile):
 
 
 def fetch_tiling_packages():
-    # BUG FIX (2026-08-08): this whole function used to be "best effort" -
-    # link_nix_bins() was called with require_all=False (its default), so
-    # if the nix-env fetch below failed for ANY reason (most commonly: the
-    # transient DHCP/DNS race described in wait_for_network()'s docstring),
-    # the installer printed one easy-to-miss "Optional provider binaries
-    # unavailable" line and then reported "Install complete!" anyway.
-    # Reproduced live end-to-end: user got a fully installed, "successful"
-    # system with no i3, no Xorg, no xterm, no dmenu at all - not even a
-    # bad config, the packages were simply never there. The WM the user
-    # explicitly chose is not optional; fail loudly instead.
+    # A failed fetch has to stop the install. Otherwise we can say
+    # "Install complete!" on a desktop with no Xorg.
     wait_for_network()
     log("Installing Xorg, desktop applications and input drivers via Nix "
         "(needs network access)...")
@@ -505,19 +447,8 @@ def fetch_tiling_packages():
         f"export PATH=/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH; "
         f"export HOME=/root; export NIX_PATH=nixpkgs={NIX_CHANNEL}; "
     )
-    # Full package set the shipped .xinitrc / i3 config below actually
-    # depend on - not just the 5 packages that were being installed
-    # before while the config referenced far more (i3status, dmenu,
-    # mesa for glamor/GL accel behind the built-in "modesetting" KMS
-    # driver, libinput, dbus, a font so i3bar/dmenu don't render tofu
-    # boxes, and eudev so libinput has a live device database instead of
-    # failing with "udev device never initialized"). No xf86-video-vesa:
-    # confirmed the shipped kernel config has CONFIG_DRM_I915=y (real
-    # hardware) and CONFIG_DRM_BOCHS=y (QEMU std VGA) - xorg-server 1.18+
-    # bundles the "modesetting" DDX driver internally and autodetects
-    # via KMS/udev exactly like Fedora/Arch/Ubuntu, same as no distro
-    # ships a hand-written xorg.conf video Section anymore. vesa is
-    # VBE/INT10-only and doesn't even exist as a code path on UEFI boots.
+    # i3 and OxWM use the live image's package list. Xorg picks up
+    # the KMS driver on its own, even on a plain QEMU VGA card.
     names = (Path(__file__).resolve().parent / "desktop/i3-packages").read_text().split()
     packages = ["nixpkgs." + name for name in names]
     ok = False
@@ -533,7 +464,7 @@ def fetch_tiling_packages():
             "Failed to install the Xorg desktop package set after 3 attempts - "
             "check network connectivity inside the chroot (see wait_for_network)."
         )
-    # Nix's build hooks use bash process substitution on the LFS devtmpfs.
+    # Nix build hooks use <(...), which Bash opens through /dev/fd.
     panel = chroot_run(export + "if ! test -e /dev/fd; then ln -s /proc/self/fd /dev/fd; fi; "
                        "nix-env -f /usr/local/lib/zackos-installer/desktop/panel/runtime.nix -i")
     if panel.returncode:
@@ -573,8 +504,8 @@ def configure_dbus():
         name = bus + ".conf"
         dest = dbus / name
         if not dest.exists():
-            # The packaged defaults include /etc/dbus-1/<bus>.conf as an override.
-            # Installing them verbatim at that same path causes recursive includes.
+            # The packaged file includes /etc/dbus-1/<bus>.conf. Put it there verbatim
+            # and D-Bus ends up including the same file over and over.
             config = subprocess.check_output(
                 ["chroot", TARGET, "cat", f"{profile}/share/dbus-1/{name}"], text=True
             )
@@ -628,7 +559,7 @@ def configure_lightdm(session_name):
     conf = target / "etc/lightdm/lightdm.conf"
     conf.parent.mkdir(parents=True, exist_ok=True)
     conf.write_text((src / "lightdm.conf").read_text().replace("@SESSION@", session_name))
-    # Install only the two LightDM PAM services, leaving console authentication intact.
+    # Only touch LightDM's PAM files. Console login has its own rules.
     files = {
         "lightdm-gtk-greeter.conf": "etc/lightdm/lightdm-gtk-greeter.conf",
         "users.conf": "etc/lightdm/users.conf",
@@ -658,7 +589,7 @@ def configure_lightdm(session_name):
     css = target / "var/lib/lightdm/.config/gtk-3.0/gtk.css"
     shutil.copyfile(src / "greeter.css", css)
     css.chmod(0o644)
-    # The LFS system bus looks under /etc, while Nix installs this policy in its profile.
+    # The LFS bus looks in /etc for the policy Nix put in the profile.
     policy = target / "etc/dbus-1/system.d/org.freedesktop.DisplayManager.conf"
     policy.parent.mkdir(parents=True, exist_ok=True)
     if not os.path.lexists(policy):
@@ -670,8 +601,8 @@ def install_plasma_x11():
     wait_for_network()
     export = (f"export PATH=/root/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH; "
               f"export HOME=/root; export NIX_PATH=nixpkgs={NIX_CHANNEL}; " )
-    # A single evaluation of all these attributes can exhaust a 4 GiB live VM.
-    # Each nix-env invocation releases its evaluator before the next group starts.
+    # One big nix-env call can eat all 4 GiB in the live VM. Running it in
+    # batches lets the evaluator drop that memory between calls.
     groups = {
         "X11": ("xorg-server", "xinit", "xauth", "xf86-input-libinput", "mesa", "libglvnd", "dbus", "elogind"),
         "login and fonts": ("lightdm", "lightdm-gtk-greeter", "linux-pam", "adwaita-icon-theme", "dejavu_fonts", "inter"),
@@ -693,7 +624,7 @@ def install_plasma_x11():
     prepare_x11_session()
     desktop = Path(__file__).with_name("desktop") / "plasma"
     target = Path(TARGET)
-    # Bundle Orbit for the wallpaper chooser, independently of the default solid color.
+    # Keep Orbit in the wallpaper picker even though we start with a solid background.
     shutil.copytree(desktop / "share", target / "usr/share", dirs_exist_ok=True)
     shutil.copytree(desktop / "config", target / "etc/xdg", dirs_exist_ok=True)
     session = target / "etc/X11/zackos-session"
@@ -705,17 +636,7 @@ def install_plasma_x11():
 
 
 def register_nix_fonts():
-    """Point the base LFS system's fontconfig at the Nix-installed fonts.
-
-    dejavu_fonts lands in the Nix profile at
-    /nix/var/nix/profiles/default/share/fonts, but /etc/fonts/fonts.conf
-    (shipped by the base LFS/BLFS fontconfig build) only scans
-    /usr/share/fonts and ~/.fonts. Confirmed live: dejavu_fonts installs
-    fine and i3's config references "DejaVu Sans Mono", but fc-list never
-    sees it, so i3bar/dmenu would render tofu boxes / fall back to a
-    default font instead of the requested DejaVu Sans Mono. Add an
-    explicit conf.d include for the Nix font dir and rebuild the cache.
-    """
+    """Show fontconfig where Nix put the fonts so dmenu can find DejaVu Sans Mono."""
     conf_dir = os.path.join(TARGET, "etc/fonts/conf.d")
     os.makedirs(conf_dir, exist_ok=True)
     with open(os.path.join(conf_dir, "00-nix-fonts.conf"), "w") as f:
@@ -842,26 +763,7 @@ def write_tiling_config(choice):
 
 
 def link_nix_bins(names, require_all=False):
-    """Expose Nix package executables from both bin/ and sbin/.
-
-    runit installs its PID1/stage binary as ``sbin/runit`` on some Nix
-    revisions, while runsvdir/sv may live in ``bin``.  Looking in only one
-    directory was the cause of the old ``/sbin/init`` service failure.
-
-    BUG FIX (2026-08-08): crashed with FileExistsError the moment two
-    different store paths both ship the same binary name (e.g. the
-    wrapped ``rxvt-unicode`` derivation and the underlying
-    ``rxvt-unicode-unwrapped`` one both have a bin/urxvt - completely
-    normal in nixpkgs). The pre-existence guard here used
-    os.path.exists(), which FOLLOWS the symlink through the live host's
-    root, not through TARGET/'s root - so a link that's already correctly
-    in place (and perfectly resolvable once this disk is actually
-    chrooted/booted into) can still read back as "doesn't exist" from the
-    host's point of view, and the subsequent os.symlink() call then fails
-    on the literal symlink file already sitting there. lexists() checks
-    only whether the link itself is present, never dereferencing it, which
-    is the only correct test for "did we already create this one".
-    """
+    """Link tools from both bin/ and sbin/. Different Nix builds put runit in different places."""
     nix_store = os.path.join(TARGET, "nix/store")
     if not os.path.isdir(nix_store):
         raise InstallError("Nix store is missing; cannot install provider binaries")
@@ -881,6 +783,8 @@ def link_nix_bins(names, require_all=False):
                 candidate = os.path.join(source_dir, name)
                 if os.path.isfile(candidate) or os.path.islink(candidate):
                     link_path = os.path.join(destination, name)
+                    # Two packages can ship the same command, like urxvt. Use lexists()
+                    # so we don't follow an absolute link into the live ISO's /nix.
                     if not os.path.lexists(link_path):
                         os.symlink(f"/nix/store/{entry}/{subdir}/{name}", link_path)
                     found.add(name)
@@ -907,8 +811,7 @@ def repair_sysv_console():
 
 
 def install_init(choice, part=None, bundled=False):
-    # SysV's inittab and runit stage 1 both use the system sulogin path.
-    # Some media carry that executable only in the bundled util-linux output.
+    # Both init systems expect sulogin here. Some images only have the Nix copy.
     sulogin = Path(TARGET, "usr/sbin/sulogin")
     if not os.path.lexists(sulogin):
         for tool in Path(TARGET, "nix/store").glob("*-util-linux*-login/bin/sulogin"):
@@ -944,45 +847,12 @@ def install_init(choice, part=None, bundled=False):
     os.makedirs(etc_runit, exist_ok=True)
     os.makedirs(service_dir, exist_ok=True)
 
-    # Resolve the booted partition through sysfs before udev creates /dev/disk links.
-    # The installer and the installed disk can use different virtual storage controllers.
     shutil.copyfile(Path(__file__).with_name("boot") / "runit-stage1", Path(etc_runit) / "1")
-    # Stage 2 must use the absolute provider path; PID1 has no reliable PATH.
-    # runsvdir itself launches "runsv" (and runsv launches per-service "run"
-    # scripts) via a PATH-based execvp, not an absolute path - confirmed
-    # against runit's runsvdir.c (svdir.c calls exec_prog(name) which uses
-    # execvp with the bare command name). With no PATH set for PID1's stage
-    # 2, that exec fails ENOENT ("file does not exist") even though runsv
-    # itself was correctly symlinked - reproduced live: runsvdir looped
-    # forever logging "fatal: unable to start runsv agetty-tty1: file does
-    # not exist" while the service's run script was present and executable.
-    # Export PATH explicitly so runsvdir's children can resolve.
+    # runsvdir looks up runsv by name. If it says "file does not exist" and
+    # the service script is right there, check the PATH we gave PID 1.
     runit_path_export = "export PATH=/usr/local/bin:/usr/local/sbin:/bin:/sbin:/usr/bin:/usr/sbin\n"
-    # BUG FIX (2026-08-08): mouse/keyboard never worked under X on this
-    # target - root cause was that udevd was NEVER STARTED AT ALL under
-    # runit. The base LFS/BLFS build already compiles a real udev (see
-    # scripts_chroot/udev.sh -> /usr/sbin/udevd, symlinked from the
-    # udevadm multi-call binary per the upstream LFS book convention -
-    # invoking it under that name activates persistent daemon mode
-    # instead of the one-shot CLI tool), but SysVinit's own udev
-    # bootscript is what starts it normally, and switching init to runit
-    # here never carried that step over. Confirmed live: without a
-    # running udevd, Xorg's libinput driver logs "udev device never
-    # initialized" and neither mouse nor keyboard produce any input,
-    # regardless of which xorg.conf is in place. Start it once, backgrounded,
-    # before runsvdir takes over, then let udevadm populate the initial
-    # device set so it is ready before any X session is later launched
-    # from a login shell.
-    #
-    # VOID-STYLE HANDOFF (added after auditing how Void Linux's own
-    # void-runit stage 2 works): Void starts udevd the same way during
-    # its stage 1 core-services, then hands it to real supervision via a
-    # dedicated /etc/sv/udevd/run script that does
-    # "udevadm control --exit" (stops this bootstrap instance) followed
-    # by "exec udevd" (a fresh, supervised instance runsv can restart if
-    # it ever dies). Adopted verbatim below - this ad-hoc bring-up here
-    # stays exactly as before for early device population, but is no
-    # longer the ONLY thing running udevd for the life of the system.
+    # SysV normally starts udevd for us. Under runit we need it early enough
+    # for Xorg to see the mouse and keyboard. The supervised copy takes over below.
     stage2_lines = (
         "#!/bin/sh\n"
         + runit_path_export
@@ -996,7 +866,7 @@ def install_init(choice, part=None, bundled=False):
     )
     with open(os.path.join(etc_runit, "2"), "w") as f:
         f.write(stage2_lines)
-    # PID 1 runs stage 3 after leaving the service-supervision stage.
+    # Stop the services before pulling their filesystems out from under them.
     with open(os.path.join(etc_runit, "3"), "w") as f:
         f.write("#!/bin/sh\n" + runit_path_export +
                 "sv -w 5 force-stop /etc/service/* 2>/dev/null || true\n"
@@ -1008,26 +878,13 @@ def install_init(choice, part=None, bundled=False):
     for fname in ("1", "2", "3"):
         os.chmod(os.path.join(etc_runit, fname), 0o755)
 
-    # VOID-STYLE SERVICE LAYOUT (adopted after auditing Void Linux's own
-    # runit conventions, which every real-world runit deployment follows):
-    # service *definitions* live as templates under /etc/sv/<name>/, and
-    # the live tree runsvdir actually supervises (/etc/service) is just a
-    # symlink farm pointing back at those templates - "ln -s /etc/sv/x
-    # /etc/service/x". This replaces writing services directly into
-    # /etc/service, which worked but mixed "template" and "live state"
-    # in one place; Void keeps them separate so a service can be
-    # disabled by removing one symlink without losing its definition,
-    # and multiple live services (agetty-tty1/agetty-ttyS0) can share one
-    # template (agetty-generic) via their own "run" symlink + per-service
-    # "conf" file, exactly like Void does for its getty services.
+    # Same layout as Void. Unlink a service in /etc/service to disable it.
+    # Its run script stays put in /etc/sv.
     sv_dir = os.path.join(TARGET, "etc/sv")
     os.makedirs(sv_dir, exist_ok=True)
 
     def write_service(name, command, log=False):
-        """Write a service template under /etc/sv/<name>/run and symlink
-        it live into /etc/service/<name>. Optional svlogd-backed logging
-        (Void's "./log/run" convention) when log=True.
-        """
+        """Enable a runit service and optionally send its output to svlogd."""
         template_dir = os.path.join(sv_dir, name)
         os.makedirs(template_dir, exist_ok=True)
         with open(os.path.join(template_dir, "run"), "w") as f:
@@ -1059,41 +916,23 @@ def install_init(choice, part=None, bundled=False):
         write_service("dbus", "/usr/local/sbin/zackos-dbus")
     if graphical_login:
         write_service("lightdm", display_command)
-    # setsid -c claims its stdin. Both services inherit /dev/console from
-    # runsvdir, so open each getty's own terminal before claiming it.
+    # setsid -c claims stdin. Without the redirects both gettys would try to
+    # claim /dev/console instead of their own tty.
     for tty, args in (("tty1", "tty1 38400 linux"), ("ttyS0", "-L ttyS0 115200 vt100")):
         write_service(f"agetty-{tty}",
                       f"setsid -c /sbin/agetty {args} </dev/{tty} >/dev/{tty} 2>&1")
 
-    # VOID-STYLE ADDITIONS: two services Void supervises for real that
-    # this system previously only ever ran ad-hoc (udevd, backgrounded in
-    # stage 2, never restarted if it died) or not at all (dhcpcd - network
-    # on the INSTALLED target never came up on its own; every prior test
-    # session had to hand-configure "ip addr add 10.0.2.15/24 ..." after
-    # every single boot). Both adapted directly from Void's own
-    # srcpkgs/*/files/*/run templates.
+    # Void's handoff lets runit bring udevd back if it dies. Stop the early
+    # copy before starting the one runsv will watch.
     write_service(
         "udevd",
         'sh -c \'udevadm control --exit 2>/dev/null; exec /usr/sbin/udevd\''
     )
-    # dhcpcd ships at /usr/local/sbin/dhcpcd (symlinked from the Nix store
-    # path by build_installer_iso.sh's live-boot dhcpcd step) and survives
-    # into the installed target because copy_system() copies /nix and
-    # /usr/local wholesale. "-B" keeps it in the foreground (required for
-    # a runit run script - runsv supervises the foreground process
-    # directly, it does not track a forked-off child), matching Void's
-    # own dhcpcd run script.
+    # Keep dhcpcd in the foreground. If it forks, runsv thinks it died and starts another.
     write_service("dhcpcd", "/usr/local/sbin/dhcpcd -B", log=True)
 
-    # runit is PID1; preserve SysVinit as a recovery binary.
-    # NOTE: nixpkgs' runit derivation installs everything into $out/bin
-    # only (confirmed against the upstream default.nix - installPhase does
-    # `mkdir -p $out/bin; cp -t $out/bin $(< ../package/commands)`, no sbin
-    # output exists at all). link_nix_bins() therefore only ever populates
-    # usr/local/bin/runit on the target, never usr/local/sbin/runit.
-    # Hard-coding the sbin path here would leave /sbin/init exec'ing a file
-    # that never exists -> kernel panic "no working init found" on first
-    # boot. Resolve the real installed path instead of assuming one.
+    # Guess wrong here and the kernel can't start PID 1. Check where Nix
+    # actually put runit and keep the old SysV init around for recovery.
     runit_bin = None
     for candidate in ("usr/local/bin/runit", "usr/local/sbin/runit"):
         full = os.path.join(TARGET, candidate)
@@ -1193,7 +1032,7 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
             bios_grub_install()
         if not Path("/usr/sbin/acpid").is_file():
             raise InstallError("The installation media is missing its ACPI power service.")
-        # Keep direct callers subject to the same checks as both installers.
+        # Scripts can call full_install without going through either installer.
         try:
             accounts.check_hostname(hostname)
             accounts.check_password(root_password)

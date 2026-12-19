@@ -76,7 +76,7 @@ class WizardTests(unittest.TestCase):
             self.jobs.append(fields)
             if self.rejection:
                 raise ValueError(self.rejection)
-            # The worker can finish only if the GTK main loop stays responsive.
+            # If the install blocks GTK, this idle callback never runs.
             GLib.idle_add(self.release.set)
             if not self.release.wait(3):
                 raise OSError("GTK did not release the pending request")
@@ -134,7 +134,7 @@ class WizardTests(unittest.TestCase):
         event.keyval = keyval
         if shift:
             event.state = Gdk.ModifierType.SHIFT_MASK
-        # Entry key bindings also use the hardware keycode, which varies by layout.
+        # GTK entries need the keycode for the current layout too.
         keymap = Gdk.Keymap.get_for_display(display)
         event.hardware_keycode = keymap.get_entries_for_keyval(keyval).keys[0].keycode
         # Let the window handle shortcuts before GTK routes keys to the focused widget.

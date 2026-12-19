@@ -1,6 +1,5 @@
 #!/bin/sh
-# ZackOS live init: Debian-style labeled persistence, ZackOS-owned boot flow.
-# Probe boot media read-only. Only an opted-in persistence volume is writable.
+# Probe disks read-only. Only a drive set up for persistence gets written to.
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 
 log() { echo "[ZackOS live] $*"; }
@@ -17,8 +16,8 @@ cmdline=" $(cat /proc/cmdline) "
 
 mkdir -p /mnt/cdrom /mnt/squash /mnt/persist /mnt/overlay /newroot
 
-# sysfs lists whole disks and partitions (including nvme0n1p1) separately.
-# Run the probe in this shell so it can keep the first successful mount.
+# sysfs gives us sda1 and nvme0n1p1 without guessing how to spell either.
+# Keep the probe in this shell so we get CDDEV or PERSISTDEV back.
 scan_devices() {
     for node in /sys/class/block/*; do
         case "$node" in */loop*|*/ram*|*/zram*) continue ;; esac
@@ -41,8 +40,8 @@ try_media() {
     return 1
 }
 
-# Check the ISO first, then extracted USB media. Even a read-only ext4
-# mount can replay a journal unless noload is set. Retry slow controllers.
+# Keep noload here. On ext4 even a read-only mount can write to the disk
+# when it replays the journal.
 attempt=0
 until scan_devices try_media iso9660 ro ||
       scan_devices try_media vfat ro ||
@@ -54,10 +53,7 @@ until scan_devices try_media iso9660 ro ||
 done
 log "Boot media: $CDDEV"
 
-# Debian-style persistence: only a filesystem explicitly labeled ZACKPERSIST
-# and containing persistence.conf is eligible. A blank target disk is never
-# formatted or mounted here. The tiny initramfs has no blkid, so use the
-# userspace copy from the already-mounted ZackOS squashfs through chroot.
+# If BusyBox has no blkid, borrow the one in the mounted base image.
 probe_label() {
     if command -v blkid >/dev/null 2>&1; then
         blkid -s LABEL -o value "$1" 2>/dev/null
@@ -68,6 +64,8 @@ probe_label() {
     fi
 }
 
+# A label alone isn't permission to write. Check for a real persistence.conf
+# before mounting the volume read-write.
 try_persistence() {
     [ "$1" != "$CDDEV" ] || return 1
     [ "$(probe_label "$1")" = ZACKPERSIST ] || return 1
@@ -119,7 +117,7 @@ fi
 mount -t overlay overlay -o "lowerdir=$LOWER,upperdir=$UPPERDIR,workdir=$WORKDIR" /newroot ||
     rescue "Cannot prepare the live system. Try compatibility mode to skip saved changes."
 
-# The live root must not try to mount the persistence or target disk as /
+# A saved fstab can point / at an installed disk. We're booting the live overlay.
 if [ -f /newroot/etc/fstab ]; then
     sed -i 's|^[[:space:]]*[^#[:space:]][^[:space:]]*[[:space:]][[:space:]]*/[[:space:]].*|overlay / overlay defaults 0 0|' \
         /newroot/etc/fstab || rescue "Cannot prepare the live filesystem table."
@@ -136,7 +134,7 @@ mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/mnt/cdrom /newroot/mnt
 if [ -n "$PERSISTDEV" ]; then
     mount --bind /mnt/persist /newroot/mnt/persist || rescue "Cannot expose saved changes to the live system."
 fi
-# Installer-only rebuilds carry the checkout in the last initramfs archive.
+# A quick ISO refresh puts the new installer in the initramfs, outside squash.img.
 if [ -d /zackinstaller ]; then
     dst=/newroot/usr/local/lib/zackos-installer
     {
@@ -146,7 +144,7 @@ if [ -d /zackinstaller ]; then
             chmod 755 /newroot/usr/local/bin/zackinstall
     } || rescue "Cannot prepare the installer. Check the boot media and available storage."
 fi
-# The installer copies the original media, including when persistence is enabled.
+# Install from the clean image. Anything the live user saved on USB stays there.
 mkdir -p /newroot/mnt/zackos-base
 mount --bind /mnt/squash /newroot/mnt/zackos-base || rescue "Cannot expose the base image to the installer."
 mount --bind /mnt/cdrom /newroot/mnt/cdrom || rescue "Cannot expose the boot media to the installer."
@@ -154,7 +152,7 @@ if [ -d /mnt/desktop/nix/store ]; then
     mkdir -p /newroot/mnt/zackos-desktop
     mount --bind /mnt/desktop /newroot/mnt/zackos-desktop || rescue "Cannot expose the desktop packages to the installer."
 fi
-# Replace our own entries when booting the same persistence volume again.
+# On a persistent stick, appending these every boot would start duplicate services.
 sed -i -e '/^zl[pxb]:/d' -e '/^z[pa]:/d' /newroot/etc/inittab || rescue "Cannot prepare live services."
 case "$cmdline" in
     *" zackos.desktop=1 "*)

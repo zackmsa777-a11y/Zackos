@@ -53,8 +53,8 @@ def worker():
 
 
 def parse_stage(line):
-    # The worker shares stdout with the programs it runs. Treat anything
-    # other than a complete progress record as ordinary installation output.
+    # The worker and its children share stdout. A line we can't parse as
+    # progress belongs in the log.
     if line.startswith("@@stage "):
         try:
             stage = json.loads(line[8:])
@@ -67,8 +67,8 @@ def parse_stage(line):
 
 
 def encode_reply(result):
-    # Escaped Unicode can make a short log exceed the GTK client's byte limit.
-    # Keep the newest lines and leave the full log intact for later snapshots.
+    # A short log can get big once JSON escapes it. Trim the oldest lines
+    # from this reply and leave the saved log alone.
     payload = json.dumps(result)
     while len(payload) >= MAX_REPLY and result.get("log"):
         log = result["log"]
@@ -139,8 +139,8 @@ class Installer:
                     raise ValueError("An installation has already started.")
                 state = {"phase": "working", "step": 0, "message": "Checking the destination",
                          "disk": command["disk"], "username": command["username"]}
-                # Publish the new state only once the worker has started. The
-                # lock keeps its first progress update behind this transition.
+                # If start() fails, the user can still retry. Hold the lock until the
+                # new state is in place or we can lose the worker's first update.
                 started_at = time.monotonic()
                 try:
                     threading.Thread(target=self.run, args=(command,), daemon=True).start()

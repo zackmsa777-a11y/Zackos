@@ -20,14 +20,15 @@ def prepare_live_account():
         mode = "w"  # Replace the installed desktop defaults copied from /etc/skel.
     if user.pw_uid < 1000 or user.pw_uid == 65534:
         raise SystemExit("Invalid live account")
-    # The passwordless live account cannot unlock an i3lock session.
+    # The live account has no password. If we let i3lock run, nobody can unlock it.
     defaults = (PAYLOAD / "desktop/i3.conf").read_text().splitlines(keepends=True)
     settings = "".join(line for line in defaults
                        if not (line.lstrip().startswith("bindsym ") and "i3lock" in line))
     settings += (
         '\nfor_window [class="ZackInstaller"] floating enable, border pixel 0, move position center\n'
         'exec --no-startup-id /usr/local/bin/zackos-install\n')
-    # Even the check for an existing config must run with the live user's permissions.
+    # The home directory might be on a persistent USB stick. Even the existence
+    # check needs to run as the live user.
     config = Path(user.pw_dir, ".config/i3/config")
     writer = """
 from pathlib import Path

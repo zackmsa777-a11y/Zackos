@@ -23,8 +23,8 @@ INITS = {"runit": "runit", "sysvinit": "SysVinit"}
 
 def window_size(monitor):
     area = monitor.get_workarea()
-    # i3 centers floating windows on the whole output. The 30px dock can
-    # map after this window, so GTK's work area alone cannot reserve it.
+    # The panel can show up after GTK measures the screen. i3 centers us on the
+    # whole display, so leave a panel's worth of room above and below.
     panel_height = 30
     height = min(area.height, monitor.get_geometry().height - 2 * panel_height)
     return min(680, area.width - 24), min(476, height - 24)
@@ -142,7 +142,7 @@ class Wizard(Gtk.ApplicationWindow):
         self.show()
         self.poll()
         self.poll_id = GLib.timeout_add_seconds(1, self.tick)
-        # Don't let the window manager drop a queued install before acknowledgement.
+        # Closing now could cancel a queued install before the service even sees it.
         self.connect("delete-event", lambda *_: self.submitting)
         self.connect("key-press-event", self.key_press)
         self.connect("destroy", self.shutdown)
@@ -153,7 +153,7 @@ class Wizard(Gtk.ApplicationWindow):
         self.worker.shutdown(wait=False, cancel_futures=True)
 
     def send(self, action, callback, **fields):
-        # Only the main loop may touch GTK. Serialize requests to the local service.
+        # The worker talks to the socket. Only GTK's main loop can update the window.
         def deliver(future):
             if not self.closed:
                 try:
@@ -296,7 +296,7 @@ class Wizard(Gtk.ApplicationWindow):
         self.disklist.show_all()
 
     def disk_key(self, _list, event):
-        # Tab leaves the list. Only arrow keys should move the selection.
+        # Tab should leave the disk list without changing which disk gets erased.
         if event.keyval not in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab):
             return False
         if event.state & Gdk.ModifierType.SHIFT_MASK:
@@ -431,7 +431,7 @@ class Wizard(Gtk.ApplicationWindow):
         elif page == 3:
             self.update_review()
             self.forward.set_sensitive(False)
-            # Never pre-focus an erase control that long disk names can push below the fold.
+            # Focus Back. A long disk name can push the erase checkbox out of sight.
             self.back.grab_focus()
         elif page == 4:
             self.forward.hide()
@@ -566,7 +566,8 @@ class Wizard(Gtk.ApplicationWindow):
             self.send("status", self.show_status)
 
     def update_progress(self, step, seconds):
-        # Stages vary in length. Show completed stages and real elapsed time.
+        # Copying the desktop takes much longer than writing GRUB. A step count
+        # would make a lousy percentage.
         step = min(4, max(0, step))
         self.meter.set_fraction(step / 5)
         self.stage.set_text(f"Stage {step + 1} of 5")

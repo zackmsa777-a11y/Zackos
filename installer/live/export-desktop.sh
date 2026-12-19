@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Write a tar stream of the stock i3 Nix closure and its database registration.
+# Send the X11 packages and their Nix registration to tar2sqfs.
 set -euo pipefail
 usage() {
     printf 'Usage: %s [PROFILE]\n' "${0##*/}"
@@ -47,7 +47,7 @@ test -s "$work/$meta/registration" || { echo "Empty Nix desktop registration" >&
 sed 's|^/||' "$work/closure" > "$work/files"
 chmod 755 "$work/$meta"
 chmod 644 "$work/$meta/profile" "$work/$meta/registration"
-# Normalize only generated metadata, leaving Nix store timestamps untouched.
+# Only the files we generated need timestamps. Nix already set its own.
 touch -h -d "@${SOURCE_DATE_EPOCH:-1}" "$work/$meta" "$work/$meta/"*
 LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --format=posix \
     --pax-option=delete=atime,delete=ctime,exthdr.name=%d/PaxHeaders/%f \

@@ -20,7 +20,7 @@ from panelbar import Panel, SPACES, SystemStats
 
 
 def socket_path(display):
-    # i3 exports I3SOCK to children once, but may choose a new path on restart.
+    # I3SOCK in our environment can be stale after an in-place i3 restart.
     atom = display.intern_atom("I3_SOCKET_PATH")
     prop = display.screen().root.get_full_property(atom, X.AnyPropertyType)
     if not prop or not prop.value:
@@ -60,7 +60,7 @@ class DesktopPanel(Gtk.Application):
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.x11 = Display()
         self.launcher = Launcher()
-        # OxWM owns its bar and tags. The launcher still uses our D-Bus action.
+        # OxWM already drew a bar. We only need the launcher and background here.
         if self.menu_only:
             return
         self.stats = SystemStats()
@@ -69,7 +69,7 @@ class DesktopPanel(Gtk.Application):
         self.watch_volume()
         self.refresh()
         self.update_stats()
-        # The default panel has no meters and only needs a minute clock.
+        # Without meters, nothing on the panel needs a tick between minutes.
         if os.environ.get("ZACKOS_METERS") == "1":
             GLib.timeout_add_seconds(2, self.update_stats)
         else:
@@ -89,8 +89,7 @@ class DesktopPanel(Gtk.Application):
             bar.set_status(self.network.get_network_available(), self.volume)
 
     def watch_volume(self):
-        # Share one asynchronous ALSA readout across outputs. Headless VMs
-        # normally have no mixer and should not spawn an idle helper.
+        # One mixer read covers every monitor. In a VM we might not even have a mixer.
         if not any(Path("/dev/snd").glob("controlC*")):
             return
         try:
@@ -127,8 +126,8 @@ class DesktopPanel(Gtk.Application):
         elif args == ["launcher"]:
             self.toggle_focused()
         elif len(args) == 2 and args[0] == "background":
-            # Set a solid X11 root pixel with the connection we already own.
-            # A plain "zackos-panel" leaves a custom wallpaper untouched.
+            # Only paint the root window when asked. A panel restart shouldn't wipe out
+            # someone's wallpaper.
             self.activate()
             screen = self.x11.screen()
             color = screen.default_colormap.alloc_named_color(args[1])
@@ -156,7 +155,7 @@ class DesktopPanel(Gtk.Application):
 
     def watch_i3(self):
         def changed(_ipc, _event):
-            # One desktop snapshot covers a burst of related i3 events.
+            # A workspace switch can fire several events. One refresh covers the lot.
             if not self.refresh_pending.is_set():
                 self.refresh_pending.set()
                 GLib.idle_add(self.refresh)
@@ -197,8 +196,8 @@ class DesktopPanel(Gtk.Application):
         return False
 
     def set_window_title(self, window, name):
-        # Title events already include the new name, even when a terminal
-        # changes it dozens of times a second. Ignore stale events after focus moves.
+        # Terminals change titles a lot. By the time GTK gets here we might be
+        # looking at a completely different window.
         if window and window == self.focused_window and self.focused_panel:
             self.focused_panel.set_focus_title(name or "")
         return False
@@ -265,7 +264,7 @@ class DesktopPanel(Gtk.Application):
 
     def switch_workspace(self, name):
         self.launcher.close_menu()
-        # Use the exact name i3 reported, including user-defined names and punctuation.
+        # Keep the full workspace name. i3 lets you put spaces and quotes in it.
         escaped = name.replace("\\", "\\\\").replace('"', '\\"')
         try:
             self.current_ipc().command(f'workspace --no-auto-back-and-forth "{escaped}"')

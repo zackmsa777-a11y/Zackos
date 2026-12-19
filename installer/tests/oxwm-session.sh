@@ -1,5 +1,4 @@
 #!/bin/bash
-# Exercise the real packaged WM and GTK launcher on a private display and bus.
 set -euo pipefail
 export payload
 payload=$(realpath -e -- "${1:?Usage: oxwm-session.sh STAGED_INSTALLER}")
@@ -16,7 +15,7 @@ cat > "$HOME/bin/zackos-panel" <<'PANEL'
 if [ "$1" = launcher ] && gapplication action org.zackos.Panel launcher 2>/dev/null; then exit 0; fi
 exec /usr/bin/python3 "$payload/desktop/panel/main.py" "$@"
 PANEL
-# An isolated desktop entry and a simple X client stand in for the Nix applications.
+# Give the launcher one app we can find even without a Nix store.
 cat > "$XDG_DATA_HOME/applications/probe.desktop" <<'APP'
 [Desktop Entry]
 Type=Application
@@ -64,7 +63,7 @@ xdotool type --delay 40 zackosprobe
 xdotool key Return
 until_ready visible ZackOSTestWindow
 xdotool key Super_L+shift+r
-# OxWM moves windows on hidden tags off screen, keeping them mapped.
+# xdotool still sees windows on hidden tags. OxWM parks them to the left of the screen.
 first=$(xdotool search --name '^ZackOSTestWindow$')
 check_position() {
     xdotool getwindowgeometry --shell "$first" | grep -Eq "^X=$1"
@@ -76,7 +75,7 @@ xdotool key Super_L+2
 until_ready check_position '[0-9]'
 xdotool key Super_L+Return
 two_columns() {
-    # Tiling puts the two windows at distinct, nonnegative X coordinates.
+    # Two windows can sit on top of each other. Check that each got its own column.
     [[ $(xdotool search --name '^ZackOSTestWindow$' getwindowgeometry --shell %@ |
         grep '^X=[0-9]' | sort -u | wc -l) == 2 ]]
 }

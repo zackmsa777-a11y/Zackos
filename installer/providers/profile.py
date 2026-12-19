@@ -3,7 +3,7 @@ from dataclasses import dataclass, asdict
 import json
 
 
-# The live ISO carries one X11 package set for both tiling sessions.
+# i3 and OxWM share the X11 packages on the ISO.
 TILING_DESKTOPS = ("i3", "oxwm")
 DESKTOPS = {"i3": "i3 desktop", "oxwm": "OxWM (X11)", "none": "Console only", "plasma-x11": "KDE Plasma X11"}
 
@@ -39,7 +39,6 @@ class InstallerProfile:
             value = getattr(self, field)
             if value not in choices:
                 errors.append(f"{field}={value!r} is not one of: {', '.join(choices)}")
-        # libc must be selected before package/provider builds in real builds.
         if self.desktop == "hyprland" and self.libc == "musl":
             errors.append("hyprland+musl is experimental and is not enabled yet")
         return errors

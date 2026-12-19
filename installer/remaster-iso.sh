@@ -41,8 +41,8 @@ extract=(-extract /boot/initramfs.img "$work/old-init.gz")
 if [[ -z $desktop && $version == 5.8 ]]; then
     extract+=(-extract /desktop.img "$layout/desktop.img")
 fi
-# Read contiguous SquashFS data directly from the verified ISO. Multi-section
-# files can span several adjacent 2048-byte extents on large release images.
+# A large SquashFS can span several extents. We can read straight through
+# from the first sector only if they're adjacent.
 lba=$(xorriso -osirrox on -indev "$base" "${extract[@]}" -find /squash.img -exec report_lba |
     awk -F, '/^File data lba:/ {
         if (!count++) first = $2
@@ -84,7 +84,7 @@ kernels=("$root"/boot/vmlinuz-*)
     fail "The kernel bundle must contain exactly one nonempty boot/vmlinuz-* file."
 cp "${kernels[0]}" "$layout/boot/vmlinuz"
 "$src/boot/build-support.sh" "$root"
-# Read the original busybox archive; earlier remasters appended installer overlays.
+# Older remasters appended installer archives. Start with just the BusyBox one.
 gzip -dc "$work/old-init.gz" > "$work/old-init.cpio"
 (cd "$work/initrd" && cpio -idm --quiet --no-absolute-filenames < "$work/old-init.cpio")
 rm -rf "$work/initrd/zackinstaller"
@@ -95,7 +95,7 @@ cp -a "$work/initrd/zackinstaller" "$root/usr/local/lib/zackos-installer"
 install -Dm755 "$work/initrd/zackinstaller/zackinstall" "$root/usr/local/bin/zackinstall"
 (cd "$work/initrd" && find . -print0 | cpio --null --quiet -o -H newc --owner=0:0 | gzip -n > "$layout/boot/initramfs.img")
 mksquashfs "$root" "$layout/squash.img" -exit-on-error -noappend -no-progress -comp zstd -Xcompression-level "$level" -b 256K
-# Compare the actual boot images after packing, including the kernel inside SquashFS.
+# Check both copies of the kernel. The live system boots one and installs the other.
 unsquashfs -cat "$layout/squash.img" "boot/${kernels[0]##*/}" | cmp - "$layout/boot/vmlinuz"
 branding="$work/initrd/zackinstaller/branding"
 cp "$branding/live.cfg" "$layout/boot/grub/grub.cfg"
@@ -103,7 +103,7 @@ cp "$branding/splash.cfg" "$layout/boot/grub/"
 cp -R "$branding/grub" "$layout/boot/grub/zackos"
 rm -rf -- "$root" "$work/initrd"
 
-# Keep the final rename on one filesystem and never replace a concurrent build.
+# Keep the rename on one filesystem. A second build may have beaten us to this name.
 stage=$(mktemp -d -- "${out%/*}/.zackos-iso.XXXXXXXX")
 grub-mkrescue -o "$stage/output.iso" "$layout"
 catalog=$(xorriso -indev "$stage/output.iso" -report_el_torito plain)

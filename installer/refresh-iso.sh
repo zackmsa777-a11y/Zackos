@@ -26,15 +26,15 @@ work=$(mktemp -d -- "${out%/*}/.zackos-refresh.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 xorriso -osirrox on -indev "$base" -extract /boot/initramfs.img old.gz
-# Copy boot tools and device nodes archive-to-archive, without mknod or root.
+# Copy the device nodes straight between archives so the build can run without root.
 bsdtar -cf base.cpio --format newc --exclude zackinstaller --exclude init @old.gz
 "$src/package-installer.sh" "$work/zackinstaller"
 install -m755 "$src/../system/live/zack-live-init.sh" init
 bsdtar -cf - --format newc --uid 0 --gid 0 @base.cpio init zackinstaller |
     gzip -n > initramfs.img
 
-# Replay GRUB's BIOS/EFI layout. HFS+ replay overlaps the original GPT.
-# Write one session with all padding inside the backup GPT boundary.
+# Replaying HFS+ overlaps the original GPT. Keep the BIOS and EFI boot entries
+# and make sure the backup GPT lands at the very end of the image.
 xorriso -indev "$base" -outdev output.iso -boot_image any replay -hfsplus off \
     -compliance no_emul_toc -padding included \
     -map initramfs.img /boot/initramfs.img \

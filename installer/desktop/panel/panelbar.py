@@ -60,7 +60,7 @@ class Workspaces(Gtk.ScrolledWindow):
         self.current = None
         self.targets = {}
         self.buttons = {}
-        # Extra or renamed workspaces must not push the clock off screen.
+        # A long workspace name shouldn't shove the clock off the screen.
         self.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.NEVER)
         # Show whole numeric buttons at both ends of a crowded workspace list.
         budget = int(width * (.56 if width < 760 else .42))
@@ -201,8 +201,8 @@ class Panel(Gtk.Window):
         self.set_size_request(width, HEIGHT)
         self.move(x, y)
         self.stick()
-        # The launcher's seat grab passes clicks on our own windows through.
-        # Buttons handle their own presses. A click on the bar itself dismisses it.
+        # The grab still lets clicks through to our buttons. Only a click on
+        # an empty bit of the bar should close the menu here.
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.connect("button-press-event", lambda _bar, _event: controller.launcher.close_menu())
 

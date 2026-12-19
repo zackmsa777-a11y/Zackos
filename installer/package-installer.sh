@@ -8,8 +8,8 @@ mkdir -p -- "$parent"
 stage=$(mktemp -d -- "$parent/.zackinstaller.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
-# Copy runtime files only, even after running the artwork generator or tests.
-# BusyBox overlays these files on every boot, so materialize the shared wallpaper.
+# The wallpaper is a symlink in the checkout. Follow it here so it still
+# works after BusyBox copies the installer out of the initramfs.
 (
     cd "$src"
     cp -L --parents -t "$stage" \
@@ -27,5 +27,5 @@ test -s "$stage/desktop/oxwm/oxwm"
 find "$stage" -type d -exec chmod 755 {} +
 find "$stage" -type f -exec chmod 644 {} +
 chmod 755 "$stage/desktop/oxwm/oxwm" "$stage/power/zackos-power" "$stage/zackinstall" "$stage/desktop/zackos-display" "$stage/boot/"*
-# Never merge a new installer with stale files or publish an incomplete build.
+# Start with an empty destination. A merge could bring back files we stopped shipping.
 mv -T -- "$stage" "$dst"

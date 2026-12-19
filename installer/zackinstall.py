@@ -27,7 +27,7 @@ def ask(prompt, default=None):
 
 def choose(kind, default):
     label = {"libc": "C library", "init": "Init system"}.get(kind, kind.replace("_", " ").capitalize())
-    # Keep the original numbers when hiding providers that cannot be installed.
+    # Number the choices before filtering so hiding one doesn't renumber the rest.
     options = {index: provider for index, provider in enumerate(PROVIDERS[kind], 1)
                if provider.status in ("stable", "experimental")}
     if len(options) == 1:

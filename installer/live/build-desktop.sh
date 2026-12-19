@@ -36,5 +36,5 @@ if ! "$src/export-desktop.sh" "${2:-}" |
     exit "$(( status[1] ? status[1] : status[0] ))"
 fi
 test -s "$work/desktop.img" || { echo "tar2sqfs produced no desktop image" >&2; exit 1; }
-# Publish atomically without replacing another build that finished first.
+# If another build got here first, ln fails and leaves its image alone.
 ln -T "$work/desktop.img" "$out"

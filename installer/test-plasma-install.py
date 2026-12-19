@@ -60,8 +60,8 @@ def capture_wallpaper(vm, output):
 
 
 def capture_launcher(vm, desktop, output):
-    # The menu opens above the left end of the bottom panel. Keep the
-    # taskbar, its clock, and the empty top of the desktop out of the sample.
+    # A change in the clock can look like the menu opening. Sample just
+    # the area above the launcher button.
     w, h = desktop.size
     region = (0, max(h // 3, h - 500), min(w // 2, 620), h - 38)
     until = time.monotonic() + (120 if vm.options.accel == "tcg" else 15)
@@ -120,8 +120,8 @@ def check(vm, iso, init, out, install_timeout=None):
         disk.write_script((HERE / "tests/plasma-session.py").read_text(), "/tmp/zackos-check-plasma.py")
         sign_in(vm, disk, user_pass)
         disk.run("test \"$(stat -c '%u:%a' /tmp/.ICE-unix)\" = 0:1777")
-        # A running shell can still be busy loading its first QML scene.
-        # Let the panel render before making synchronous D-Bus queries.
+        # Plasmashell can take a while to load its first QML scene. A D-Bus
+        # call here can time out even though the process is already running.
         disk.wait("! pgrep -u tester -f '/[.]?ksplashqml(-wrapped)?( |$)'", 300 if tcg else 100)
         desktop = capture_wallpaper(vm, out / "plasma-desktop.png")
         disk.wait(PROBE + "layout", 70)
@@ -133,7 +133,6 @@ def check(vm, iso, init, out, install_timeout=None):
         disk.run(PROBE + "konsole")
         disk.wait("pgrep -xu tester zsh && ls /home/tester/.cache/zsh/zcompdump-* >/dev/null "
                   "&& ! pgrep -u tester -x fastfetch", 180 if tcg else 90)
-        # Wait for Konsole to draw the prompt before sending keystrokes.
         VM["capture_rendered"](vm, out / "plasma-prompt.png", {"#1b1e21": 65000, "#92bbd9": 20},
                                timeout=180 if tcg else 45)
         for character in "ps -p 1 -o comm= | tee pid1":

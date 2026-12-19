@@ -1,4 +1,4 @@
-// Applied on first login or when the user explicitly restores the desktop layout.
+// Plasma reads this on first login and when you reset the desktop layout.
 const pinnedApps = ["org.kde.dolphin.desktop", "org.kde.konsole.desktop", "systemsettings.desktop"];
 const bar = new Panel();
 bar.location = "bottom";
@@ -19,7 +19,7 @@ pager.currentConfigGroup = ["General"];
 pager.writeConfig("displayedText", 0);
 pager.writeConfig("showWindowOutlines", false);
 
-// The traditional task manager displays the window title alongside its icon.
+// Use the task manager that shows window titles. Two terminals look identical otherwise.
 const tasks = bar.addWidget("org.kde.plasma.taskmanager");
 tasks.currentConfigGroup = ["General"];
 tasks.writeConfig("launchers", pinnedApps.map(app => "applications:" + app));

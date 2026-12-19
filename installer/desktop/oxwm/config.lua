@@ -20,7 +20,7 @@ oxwm.gaps.set_smart(true)
 oxwm.gaps.set_outer(0, 0)
 oxwm.gaps.set_inner(2, 2)
 
--- OxWM draws the bar. The Classic helper handles the background and app search.
+-- OxWM draws its own bar. Keep the Classic background and app search.
 oxwm.autostart("zackos-panel background '#303438'")
 oxwm.set_layout_symbol("tiling", "Tile")
 oxwm.set_layout_symbol("monocle", "Monocle")
@@ -48,10 +48,10 @@ bind(super, "F1", oxwm.spawn(manual))
 bind(super, "F2", oxwm.spawn("thunar"))
 bind(shift, "Q", oxwm.client.kill())
 bind(shift, "R", oxwm.restart())
--- The built-in overlay only shows the first key of a chord.
+-- The built-in help stops at Super+Shift+E. The manual tells you what to press next.
 bind(shift, "Slash", oxwm.spawn(manual))
 
--- Select a tag, move a window to it, or include it in the current view.
+-- The keycaps say 1 to 5. OxWM counts tags from zero.
 for index, key in ipairs(tags) do
     bind(super, key, oxwm.tag.view(index - 1))
     bind(shift, key, oxwm.tag.move_to(index - 1))
@@ -73,7 +73,7 @@ bind(super, "Period", oxwm.monitor.focus(1))
 bind(shift, "Comma", oxwm.monitor.tag(-1))
 bind(shift, "Period", oxwm.monitor.tag(1))
 
--- Release Super+Shift+E, then press a second key. Escape cancels.
+-- Let go of Super+Shift+E, then press E, R, P or L within a second. Esc cancels.
 local function session(key, action)
     oxwm.key.chord({ { shift, "E" }, { {}, key } }, action)
 end
