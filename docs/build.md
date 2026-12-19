@@ -4,7 +4,7 @@ Use x86-64 Linux. From the repository root, run `cd installer` before the comman
 
 ## Run the local checks
 
-Install the [test dependencies](../.github/workflows/desktop-checks.yml) for GTK, Xvfb, i3, QEMU and the boot splash. Run the power checks separately because their filename uses a hyphen.
+Install the [test dependencies](../.github/workflows/desktop-checks.yml) for GTK, Xvfb, i3, QEMU and the boot splash. Node.js enables the offline Plasma layout tests. Run the power checks separately because their filename uses a hyphen.
 
 ```sh
 /usr/bin/python3 tests/test-power.py
@@ -81,7 +81,8 @@ To check installation, sign-in and restart on a **temporary** VM disk,
 run the following command. It opens the GTK installer and submits an i3
 installation as the live user through the installer service. It checks
 the selected init system on both boots and captures the installer, sign-in,
-launcher and Kitty. The installer has 90 minutes with TCG and 15 minutes
+desktop, Applications menu, Kitty prompt and a manual Fastfetch run.
+The installer has 90 minutes with TCG and 15 minutes
 with KVM. Use `--install-timeout SECONDS` to override the limit.
 For UEFI, install OVMF and replace `bios` with `uefi`. Add `--offline` to
 remove the QEMU network adapter throughout the test. The curl and Wget
@@ -89,6 +90,14 @@ checks use an HTTP server on the guest’s loopback interface.
 
 ```sh
 python3 test-vm-install.py ZackOS-dev.iso qemu virtio bios --accel tcg --output screenshots
+```
+
+To check the Plasma X11 profile, give the guest internet access to
+`cache.nixos.org`. This test installs Plasma on another disposable disk
+and checks the panel, wallpaper, menu and Konsole after sign-in.
+
+```sh
+python3 test-plasma-install.py ZackOS-dev.iso runit --accel tcg --output plasma-screens
 ```
 
 For a powered-off BIOS i3 disk in qcow2 format, install Python’s `pexpect`,
@@ -106,8 +115,9 @@ python3 test-i3-boot.py zackos.qcow2 --user zack
 Edit `branding/zackos.svg` to change the logo installed at
 `/usr/share/pixmaps/zackos.svg`. With Pillow, NumPy, Inkscape and DejaVu
 Sans Mono installed, run `python3 branding/render-artwork.py` to regenerate
-the desktop, login and GRUB artwork. Use Inkscape and ImageMagick to
-rebuild the Linux splash image. `boot/splash.c` draws the animation.
+the account icon, optional Orbit wallpaper and GRUB artwork. The Classic
+boot menu uses `branding/grub/theme.txt`. The installed boot splash draws
+one small static wordmark. Use Inkscape and ImageMagick to rebuild it.
 
 ```sh
 inkscape branding/zackos.svg -o /tmp/zackos-logo.png

@@ -276,7 +276,10 @@ def capture_boot(vm, path, done):
             vm.screen(frame)
             with Image.open(frame) as source:
                 img = source.convert("RGB")
-                if img.getpixel((2, 2)) == (16, 25, 28) and (248, 249, 238) in img.getdata():
+                # Look for the lime Z and off-white lettering on the static splash.
+                if (count_color(img, "#10191c") > img.width * img.height // 2
+                        and count_color(img, "#d8ff62") >= 40
+                        and count_color(img, "#f4f6ec") >= 16):
                     img.save(path)
                     return
         except (OSError, TimeoutError, subprocess.SubprocessError):
@@ -303,7 +306,7 @@ def capture_rendered(vm, path, minimum_pixels, timeout=45):
         counts = {color: count_color(frame, color) for color in minimum_pixels}
         ready = all(counts[color] >= minimum for color, minimum in minimum_pixels.items())
         if ready and previous is not None and previous.size == frame.size:
-            # Let the menu finish opening, allowing the cursor and panel meters to change.
+            # Allow small changes from the pointer, clock and text cursor.
             changes = ImageChops.difference(previous, frame).convert("L").histogram()
             if sum(changes[8:]) <= frame.width * frame.height // 500:
                 shutil.copyfile(sample, path)
@@ -325,8 +328,8 @@ def check_live_desktop(vm, live, screenshot):
               'test -n "$win" && '
               'test "$(ps -o uid= -p "$(xdotool getwindowpid "$win")" | xargs)" = "$(id -u live)"',
               timeout=180 if live.tcg else 90)
-    # Welcome page background and action labels.
-    capture_rendered(vm, screenshot, {"#f7f8f3": 50000, "#1b372f": 100})
+    # Wait for the light page and both action labels.
+    capture_rendered(vm, screenshot, {"#303438": 60000, "#f3f4f5": 50000, "#253848": 100})
 
 
 def check_no_nic(guest):
@@ -440,28 +443,34 @@ def check_vm(vm, opt):
     assert digest == kernel, (digest, kernel)
     print("Matching live and installed kernel SHA-256", digest, flush=True)
     if opt.move_to_sata:
-        assert disk.run("findmnt -no SOURCE /") == "/dev/sda1"
+        root = "/dev/sda2" if opt.firmware == "uefi" else "/dev/sda1"
+        assert disk.run("findmnt -no SOURCE /") == root
     print(disk.run("findmnt /; uname -r; id tester; if [ -d /sys/firmware/efi ]; then "
                    "test -s /boot/efi/EFI/BOOT/BOOTX64.EFI; findmnt /boot/efi; fi"))
     disk.wait("xdotool search --onlyvisible --class lightdm-gtk-greeter && grep -q 'Prompt greeter with' /var/log/lightdm/lightdm.log")
-    # Enabled login button and form border.
-    capture_rendered(vm, opt.output / "login.png", {"#d8ff62": 4000, "#739189": 200})
+    # Charcoal desktop, greeter form, and focused password field.
+    capture_rendered(vm, opt.output / "login.png", {"#303438": 50000, "#383e44": 6500, "#d8ff62": 400})
     state = "/var/lib/lightdm/.cache/lightdm-gtk-greeter/state"
     disk.run(f"if ! grep -qx last-user=tester {state}; then n=$(wc -l </etc/passwd); xdotool key --repeat $n Up; "
              f"for i in $(seq 1 $n); do grep -qx last-user=tester {state} && break; xdotool key Down; sleep .2; done; fi; "
              f"grep -qx last-user=tester {state}; xdotool type --clearmodifiers {user_pass}; xdotool key Return")
     disk.wait("pgrep -xu tester i3 && xdotool search --onlyvisible --name '^ZackOS Panel$'")
+    disk.run("xdotool search --onlyvisible --name '^ZackOS Panel$' getwindowgeometry --shell | grep -qx HEIGHT=30")
+    capture_rendered(vm, opt.output / "desktop.png", {"#303438": 100000, "#202428": 6000})
     disk.run("xdotool key Super_L+d")
     disk.wait("xdotool search --onlyvisible --name '^ZackOS Applications$'")
-    # Selected application and both horizontal rules (search and footer).
-    capture_rendered(vm, opt.output / "launcher.png", {"#29413b": 5000, "#304044": 580})
+    capture_rendered(vm, opt.output / "launcher.png", {"#405569": 4500, "#191c1f": 2500})
     disk.run("xdotool key Escape; xdotool key Super_L+Return")
     disk.wait("xdotool search --onlyvisible --class kitty && pgrep -xu tester zsh")
-    # Fastfetch keys and the terminal foreground text.
     # Under software emulation Zsh can start well before Kitty's first GL frame.
-    capture_rendered(vm, opt.output / "kitty.png", {"#75c9bd": 300, "#e9efe5": 200},
-                     timeout=180 if tcg else 45)
-    print("Signed in to i3, opened the launcher and Kitty.", flush=True)
+    timeout = 180 if tcg else 45
+    capture_rendered(vm, opt.output / "kitty.png", {"#1b1e21": 65000, "#92bbd9": 20, "#c5d2a1": 30},
+                     timeout=timeout)
+    with Image.open(opt.output / "kitty.png") as frame:
+        assert count_color(frame.convert("RGB"), "#c5d2a1") < 500, "Unexpected startup logo"
+    disk.run("xdotool type --delay 75 fastfetch; xdotool key Return")
+    capture_rendered(vm, opt.output / "fastfetch.png", {"#c5d2a1": 900, "#92bbd9": 250}, timeout=timeout)
+    print("Signed in to i3, checked the panel and menu, and ran Fastfetch in Kitty.", flush=True)
     if opt.init == "runit":
         check_console_terminals(disk)
         print(disk.run("shutdown -c; shutdown -r +5; zackos-power status | grep reboot; "

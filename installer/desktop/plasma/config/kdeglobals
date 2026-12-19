@@ -1,6 +1,6 @@
 [KDE]
 LookAndFeelPackage=org.zackos.orbit.desktop
-AnimationDurationFactor=0.75
+AnimationDurationFactor=0
 
 [General]
 font=Inter,10,-1,5,50,0,0,0,0,0

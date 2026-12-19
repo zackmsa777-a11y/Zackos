@@ -10,7 +10,6 @@ try:
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
-    gi.require_foreign("cairo")
     from gi.repository import Gdk, GLib, Gtk
 except (ImportError, ValueError):
     Gtk = None
@@ -25,7 +24,7 @@ DISK = {"path": "/dev/test", "model": "Test disk", "bytes": 32 << 30,
         "identity": ["0:0", 32 << 30, "test", "1"]}
 
 
-@unittest.skipUnless(HAS_DISPLAY, "requires GTK 3, Cairo and a display")
+@unittest.skipUnless(HAS_DISPLAY, "requires GTK 3 and a display")
 class WizardTests(unittest.TestCase):
     def setUp(self):
         self.disks = [DISK]
@@ -74,6 +73,28 @@ class WizardTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "Timed out waiting for GTK")
             if not context.iteration(False):
                 time.sleep(0.001)
+
+    def test_single_window_workflow_keeps_the_erase_confirmation(self):
+        self.assertEqual(self.w.step.get_text(), "Step 1 of 4")
+        self.assertFalse(self.w.footer.get_visible())
+        self.open_destination()
+        self.assertEqual(self.w.step.get_text(), "Step 2 of 4")
+        self.select_disk()
+        self.w.forward.clicked()
+        self.assertEqual(self.w.step.get_text(), "Step 3 of 4")
+        for entry in self.secrets:
+            entry.set_text("test-password")
+        self.w.forward.clicked()
+        self.assertEqual(self.w.step.get_text(), "Step 4 of 4")
+        self.assertIn(DISK["path"], self.w.erase.get_label())
+        self.assertFalse(self.w.forward.is_sensitive())
+        self.w.erase.set_active(True)
+        self.assertTrue(self.w.forward.is_sensitive())
+        self.w.back.clicked()
+        self.w.forward.clicked()
+        self.assertFalse(self.w.erase.get_active())
+        self.assertFalse(self.w.forward.is_sensitive())
+        self.assertFalse(self.jobs)
 
     def open_destination(self):
         self.welcome["Install ZackOS"].clicked()

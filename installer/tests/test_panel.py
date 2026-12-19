@@ -4,6 +4,7 @@ from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from xml.etree import ElementTree
+import os
 import shutil
 import subprocess
 import sys
@@ -14,8 +15,8 @@ DESKTOP = Path(__file__).resolve().parents[1] / "desktop"
 HAS_PANEL = all(find_spec(name) for name in ("gi", "cairo", "Xlib", "i3ipc"))
 if HAS_PANEL:
     with patch.object(sys, "path", [str(DESKTOP / "panel"), *sys.path]):
-        from main import DesktopPanel, Gdk, Gio, Gtk, Launcher, SystemStats
-        from launcher import ROW_HEIGHT
+        from main import DesktopPanel, Gdk, Gio, GLib, Gtk, Launcher, SystemStats
+        from launcher import MENU_CHROME, ROW_HEIGHT
         from panelbar import HEIGHT, Panel, Workspaces
 
 
@@ -42,6 +43,60 @@ class PanelTests(unittest.TestCase):
         DesktopPanel.update_stats(panel)
         panel.stats.read.assert_not_called()
         bar.update_stats.assert_called_once_with(None, None)
+
+    def test_background_changes_only_when_requested(self):
+        panel = Mock()
+        screen = panel.x11.screen.return_value
+        screen.default_colormap.alloc_named_color.return_value.pixel = 0x303438
+        command = Mock()
+        for argv in (["zackos-panel"], ["zackos-panel", "launcher"]):
+            command.get_arguments.return_value = argv
+            self.assertEqual(DesktopPanel.do_command_line(panel, command), 0)
+        screen.root.change_attributes.assert_not_called()
+        command.get_arguments.return_value = ["zackos-panel", "background", "#303438"]
+        self.assertEqual(DesktopPanel.do_command_line(panel, command), 0)
+        screen.default_colormap.alloc_named_color.assert_called_once_with("#303438")
+        screen.root.change_attributes.assert_called_once_with(background_pixel=0x303438)
+        screen.root.clear_area.assert_called_once()
+        panel.x11.flush.assert_called_once()
+        screen.default_colormap.alloc_named_color.return_value = None
+        command.get_arguments.return_value[-1] = "invalid"
+        self.assertEqual(DesktopPanel.do_command_line(panel, command), 2)
+        screen.root.clear_area.assert_called_once()
+
+    def test_missing_mixer_needs_no_helper(self):
+        panel = Mock()
+        with patch.object(Path, "glob", return_value=iter(())), patch.object(Gio.Subprocess, "new") as new:
+            DesktopPanel.watch_volume(panel)
+        new.assert_not_called()
+
+    def test_mixer_updates_only_on_changes_and_clears_at_eof(self):
+        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(
+            b"Vol 42%\nVol 42%\nMuted\nVol 64%\n"))
+        loop = GLib.MainLoop()
+        updates = []
+        panel = SimpleNamespace(volume="", stopping=Mock())
+        panel.stopping.is_set.return_value = False
+
+        def notify():
+            updates.append(panel.volume)
+            if not panel.volume:
+                loop.quit()
+
+        panel.update_status = notify
+        panel.volume_changed = lambda source, result: DesktopPanel.volume_changed(panel, source, result)
+        with patch.object(Path, "glob", return_value=iter(["controlC0"])), patch.object(Gio.Subprocess, "new") as new:
+            new.return_value.get_stdout_pipe.return_value = stream
+            DesktopPanel.watch_volume(panel)
+            new.assert_called_once()
+            timeout = GLib.timeout_source_new(2000)
+            timeout.set_callback(lambda *_: loop.quit())
+            timeout.attach()
+            try:
+                loop.run()
+            finally:
+                timeout.destroy()
+        self.assertEqual(updates, ["Vol 42%", "Muted", "Vol 64%", ""])
 
     def test_power_menu_labels(self):
         cases = (
@@ -89,7 +144,7 @@ class LauncherTests(unittest.TestCase):
         self.addCleanup(panel.destroy)
         panel.apps = Gtk.Button()
         panel.show()
-        for height, count in ((800, 8), (800, 9), (480, 9)):
+        for height, count in ((800, 8), (800, 9), (480, 9), (320, 20)):
             with self.subTest(height=height, count=count):
                 self.lookup.return_value = [app(f"Tool {n}") for n in range(count)]
                 panel.bounds = (0, 0, 800, height)
@@ -98,11 +153,23 @@ class LauncherTests(unittest.TestCase):
                 try:
                     self.assertEqual(len(self.menu.results), count)
                     requested = self.menu.get_size_request().height
-                    self.assertLessEqual(HEIGHT + 14 + requested, height)
-                    if height == 800:
-                        self.assertGreaterEqual(requested, 96 + count * ROW_HEIGHT)
+                    self.assertLessEqual(HEIGHT + 4 + requested, height)
+                    self.assertEqual(self.menu.get_size_request().width, 320)
+                    if count <= 9:
+                        self.assertEqual(requested, MENU_CHROME + count * ROW_HEIGHT)
+                        self.assertLessEqual(requested, 340)
                 finally:
                     self.menu.close_menu()
+
+    def test_single_line_rows_keep_search_and_accessible_descriptions(self):
+        row = self.menu.catalog[0]
+        self.assertEqual(row.get_size_request().height, 30)
+        self.assertEqual(row.get_accessible().get_description(), "Terminal emulator")
+        labels = [w for w in row.get_child().get_children() if isinstance(w, Gtk.Label)]
+        self.assertTrue(labels[0].get_single_line_mode())
+        self.assertNotIn("Terminal emulator", [w.get_text() for w in labels])
+        self.menu.search.set_text("emulator")
+        self.assertIn(row, self.menu.results)
 
     def test_keyboard_selects_filtered_rows_and_reuses_widgets(self):
         rows = self.menu.catalog.copy()
@@ -145,6 +212,43 @@ class LauncherTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_PANEL and Gdk.Display.get_default(), "requires GTK on an X11 display")
 class WorkspaceTests(unittest.TestCase):
+    def test_numeric_buttons_keep_full_workspace_name_and_shortcut(self):
+        chosen = []
+        spaces = Workspaces(chosen.append, 1280)
+        self.addCleanup(spaces.destroy)
+        spaces.update(["1:desk", "2:web", "mail"], "2:web", {"1:desk"})
+        button = spaces.buttons["2:web"]
+        self.assertEqual(button.get_label(), "2")
+        self.assertTrue(button.get_style_context().has_class("active"))
+        self.assertTrue(spaces.buttons["1:desk"].get_style_context().has_class("urgent"))
+        self.assertEqual(spaces.buttons["mail"].get_label(), "mail")
+        self.assertIn("Super+2", button.get_tooltip_text())
+        self.assertEqual(button.get_accessible().get_name(), "Workspace 2:web")
+        button.clicked()
+        self.assertEqual(chosen, ["2:web"])
+
+    def test_panel_is_compact_and_meters_are_opt_in(self):
+        output = SimpleNamespace(name="HDMI", rect=SimpleNamespace(x=0, y=0, width=1280, height=800))
+        with patch.dict(os.environ):
+            os.environ.pop("ZACKOS_METERS", None)
+            bar = Panel(Mock(), output, 1)
+            self.addCleanup(bar.destroy)
+            self.assertEqual(bar.get_size_request().height, 30)
+            self.assertIsNone(bar.chart)
+            self.assertIsNone(bar.mem)
+            bar.set_status(True, "Vol 42%")
+            self.assertEqual(bar.network.get_text(), "Net")
+            self.assertTrue(bar.volume.get_visible())
+            self.assertEqual(bar.volume.get_text(), "Vol 42%")
+            bar.set_status(False, "")
+            self.assertEqual(bar.network.get_text(), "Offline")
+            self.assertFalse(bar.volume.get_visible())
+            os.environ["ZACKOS_METERS"] = "1"
+            extra = Panel(Mock(), output, 1)
+            self.addCleanup(extra.destroy)
+            self.assertIsNotNone(extra.chart)
+            self.assertIsNotNone(extra.mem)
+
     def test_overflow_keeps_exact_workspace_names(self):
         chosen = []
         spaces = Workspaces(chosen.append, 800)

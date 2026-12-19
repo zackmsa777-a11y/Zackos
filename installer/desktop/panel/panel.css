@@ -1,78 +1,63 @@
-* { font-family: Inter, "DejaVu Sans", sans-serif; }
+* { font-family: Inter, "DejaVu Sans", sans-serif; font-size: 13px; }
 .panel {
-    background: #10191c;
-    color: #f4f6ec;
-    padding: 0 12px;
-    border-bottom: 1px solid #304044;
+    background: #202428;
+    color: #e6e8ea;
+    padding: 0 9px 0 0;
+    border-bottom: 1px solid #50565b;
 }
 .panel viewport { background: transparent; }
 button {
-    background-image: none;
+    background: transparent;
     box-shadow: none;
     text-shadow: none;
-    border: none;
+    border: 0;
+    border-radius: 0;
     min-height: 0;
     min-width: 0;
-    transition: background-color 100ms ease-out, color 100ms ease-out;
+    transition: none;
 }
 button.apps {
-    background: transparent;
-    color: #f4f6ec;
-    border-radius: 5px;
-    padding: 4px 8px;
+    padding: 0 10px;
+    min-height: 29px;
+    color: #f0f1f2;
+    border-right: 1px solid #50565b;
     font-weight: 600;
-    font-size: 14px;
 }
-button.apps:hover, button.apps.open { background: #233337; color: #d8ff62; }
-button.workspace {
-    background: transparent;
-    color: #afc0be;
-    border-radius: 0;
-    padding: 0 2px;
-    font-size: 13px;
-    font-weight: 500;
+button.apps:hover, button.apps.open, button.workspace:hover { background: #353c43; color: white; }
+button.workspace { color: #c2c7cc; padding: 0 2px; }
+button.workspace.active {
+    color: white;
+    font-weight: bold;
+    background: #3a4148;
+    box-shadow: inset 0 -2px #d8ff62;
 }
-button.workspace:hover { background: alpha(#b8d9be, .08); color: #f4f6ec; }
-button.workspace.active { color: #d8ff62; font-weight: 600; }
-button.workspace.urgent { color: #ffb18f; box-shadow: inset 0 2px #ffb18f; }
-.mode { color: #f4f6ec; font-size: 13px; font-weight: 600; }
-.focus-title { color: #b6c8bf; font-size: 12px; margin: 0 4px; }
-.meter-label { color: #9cb1ae; font-size: 11px; font-weight: 600; }
-.meter-value, .clock, .keycap, .shortcut {
-    font-family: "DejaVu Sans Mono", monospace;
-}
-.meter-value { font-size: 12px; color: #e1ebe5; }
-.rule { background: #3a4b49; margin: 3px 6px; min-width: 1px; }
-.date { font-size: 13px; color: #b6c8bf; }
-.clock { font-weight: bold; font-size: 14px; color: #f4f6ec; }
+button.workspace.urgent { color: #ffcdbe; box-shadow: inset 0 2px #ff9674; }
+.mode { color: white; font-weight: 600; }
+.focus-title { color: #bbc1c7; font-size: 12px; margin: 0 4px; }
+.meter-label { color: #b9c1c9; font-size: 11px; }
+.meter-value, .clock, .shortcut { font-family: "DejaVu Sans Mono", monospace; }
+.meter-value, .status, .date { color: #cbd1d7; font-size: 12px; }
+.rule { background: #50565b; margin: 3px 5px; min-width: 1px; }
+.clock { color: #fff; }
 .launcher {
-    background: #152125;
-    border-radius: 9px;
-    border: 1px solid #41544e;
+    background: #25292d;
+    border: 1px solid #646c74;
+    border-top: 0;
 }
-.heading { padding: 9px 12px; border-bottom: 1px solid #304044; font-weight: 400; }
-button.keycap {
-    color: #c1d1cf; background: transparent; border: 1px solid #819791;
-    border-radius: 4px; padding: 2px 6px; font-size: 11px;
-}
-button.keycap:hover { background: #354640; }
+.heading { padding: 4px 6px; border-bottom: 1px solid #50565b; }
 entry.search {
-    padding: 0 4px; min-height: 36px;
-    color: #f4f6ec; background: transparent; border: none;
-    box-shadow: none; caret-color: #d8ff62; font-size: 15px;
+    padding: 0 5px; min-height: 28px; border-radius: 1px;
+    color: #fff; background: #191c1f; border: 1px solid #747e87;
+    box-shadow: none; caret-color: #fff;
 }
-entry.search image { color: #8ed3b9; }
-.placeholder { color: #a3b5af; margin-left: 28px; font-size: 15px; }
-.launcher viewport, .applications { background: #152125; }
-.applications row {
-    background: transparent;
-    padding: 0 16px; color: #f4f6ec;
-}
-.applications row:hover { background: #213336; }
-.applications row:selected { background: #29413b; box-shadow: inset 3px 0 #d8ff62; }
-.app-icon { color: #8ed3b9; }
-.app-name { color: #f4f6ec; font-size: 14px; font-weight: 600; }
-.subtitle { color: #adc0b9; font-size: 12px; }
-.shortcut { color: #b3c7c1; font-size: 11px; }
-.empty { color: #bfcec4; padding: 24px 8px; font-size: 14px; }
-.footer { padding: 11px 16px; border-top: 1px solid #304044; color: #a8bcb6; font-size: 12px; }
+entry.search image, .app-icon { color: #d8dee3; }
+.placeholder { color: #aeb6bd; margin-left: 32px; font-size: 13px; }
+.launcher viewport, .applications { background: #25292d; }
+.applications row { background: transparent; padding: 0 11px; color: #edf0f2; transition: none; }
+.applications row:hover { background: #363e45; }
+.applications row:selected { color: white; background: #405569; }
+.shortcut { color: #bac5cf; font-size: 11px; }
+.applications row:selected .shortcut { color: #e0e7ef; }
+.empty { color: #c6cbd0; padding: 12px 6px; }
+.footer { border-top: 1px solid #50565b; padding: 5px 10px; background: #202428; }
+.footer label { color: #bcc4cb; font-size: 12px; }

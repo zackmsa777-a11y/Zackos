@@ -101,7 +101,7 @@ def main():
                 vm.sendline("i3-msg 'workspace number 2:web'")
                 vm.expect(r"# ")
                 wait_guest('panel=$(xdotool search --onlyvisible --name "^ZackOS Panel$" | head -1); '
-                           'xdotool mousemove --window "$panel" 138 20 click 1 && '
+                           'xdotool mousemove --window "$panel" 145 15 click 1 && '
                            'i3-msg -t get_workspaces | python3 -c \'import json,sys; '
                            'sys.exit(not any(w["focused"] and w["num"] == 1 for w in json.load(sys.stdin)))\'')
                 for key in ("meta_l-f2", "meta_l-b"):

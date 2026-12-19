@@ -1,38 +1,38 @@
 """A searchable app menu for the active panel, backed by XDG desktop entries."""
-import math
-
-import cairo
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from panelbar import Glyph, HEIGHT, Motion, label, styled
+from panelbar import Glyph, HEIGHT, label, styled
 
 PREFERRED = ("org.zackos.Installer.desktop", "firefox.desktop", "thunar.desktop", "kitty.desktop")
 SHORTCUTS = {"firefox.desktop": "Super+B", "thunar.desktop": "Super+F2", "kitty.desktop": "Super+Enter"}
-ROW_HEIGHT = 48
-FALLBACK = {
+ROW_HEIGHT = 30
+MENU_CHROME = 68
+PRESENTATION = {
     "org.zackos.Installer.desktop": ("System installer", "zackos"),
     "firefox.desktop": ("Web browser", "web-browser-symbolic"),
-    "thunar.desktop": ("File manager", "folder"),
-    "thunar-bulk-rename.desktop": ("Rename files", "edit"),
-    "thunar-settings.desktop": ("File manager settings", "settings"),
-    "rxvt-unicode.desktop": ("Terminal emulator", "terminal"),
-    "kitty.desktop": ("ZackOS terminal", "utilities-terminal"),
-    "xterm.desktop": ("Terminal emulator", "terminal"),
+    "thunar.desktop": ("File manager", "folder-symbolic"),
+    "thunar-bulk-rename.desktop": ("Rename files", "document-edit-symbolic"),
+    "thunar-settings.desktop": ("File manager settings", "preferences-system-symbolic"),
+    "rxvt-unicode.desktop": ("Terminal emulator", "utilities-terminal-symbolic"),
+    "kitty.desktop": ("Terminal emulator", "utilities-terminal-symbolic"),
+    "xterm.desktop": ("Terminal emulator", "utilities-terminal-symbolic"),
+    "vim.desktop": ("Text editor", "text-editor-symbolic"),
 }
 
 
-def app_icon(app, fallback):
-    if fallback in ("zackos", "terminal", "folder", "settings", "edit"):
-        return styled(Glyph(fallback, 24), "app-icon")
+def app_icon(app, symbol):
+    if symbol == "zackos":
+        return styled(Glyph(16), "app-icon")
     theme = Gtk.IconTheme.get_default()
     icon = app.get_icon()
-    if not icon or not theme.lookup_by_gicon(icon, 24, Gtk.IconLookupFlags.USE_BUILTIN):
-        if not theme.has_icon(fallback):
-            return styled(Glyph("grid", 24), "app-icon")
-        icon = Gio.ThemedIcon.new(fallback)
-    image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.LARGE_TOOLBAR)
-    image.set_pixel_size(24)
-    return image
+    # Prefer the bundled symbolic icons. Respect desktop entries for custom apps.
+    if symbol and theme.has_icon(symbol):
+        icon = Gio.ThemedIcon.new(symbol)
+    elif not icon or not theme.lookup_by_gicon(icon, 16, Gtk.IconLookupFlags.USE_BUILTIN):
+        icon = Gio.ThemedIcon.new("system-run-symbolic")
+    image = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.MENU)
+    image.set_pixel_size(16)
+    return styled(image, "app-icon")
 
 
 class AppRow(Gtk.ListBoxRow):
@@ -45,7 +45,7 @@ class AppRow(Gtk.ListBoxRow):
         if app_id == "thunar.desktop" and name == "Thunar File Manager":
             name = "Thunar"
         self.name = name.casefold()
-        generic, icon = FALLBACK.get(app_id, ("", "application-x-executable-symbolic"))
+        generic, icon = PRESENTATION.get(app_id, ("", None))
         subtitle = generic or getattr(app, "get_generic_name", lambda: "")() or app.get_description() or ""
         if subtitle.casefold() == self.name:
             subtitle = app.get_description() or ""
@@ -55,41 +55,17 @@ class AppRow(Gtk.ListBoxRow):
         self.set_size_request(-1, ROW_HEIGHT)
         self.get_accessible().set_name("Launch " + name)
         self.get_accessible().set_description(app.get_description() or subtitle)
-        content = Gtk.Box(spacing=12)
+        content = Gtk.Box(spacing=9)
         content.add(app_icon(app, icon))
-        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        text.set_valign(Gtk.Align.CENTER)
-        for string, css in ((name, "app-name"), (subtitle, "subtitle")):
-            if string:
-                line = label(string, css)
-                line.set_xalign(0)
-                line.set_single_line_mode(True)
-                line.set_ellipsize(Pango.EllipsizeMode.END)
-                text.add(line)
+        text = label(name, "app-name")
+        text.set_xalign(0)
+        text.set_single_line_mode(True)
+        text.set_ellipsize(Pango.EllipsizeMode.END)
         content.pack_start(text, True, True, 0)
-        self.set_has_tooltip(True)
-        self.connect("query-tooltip", self.show_overflow, text)
+        self.set_tooltip_text(name + ("\n" + subtitle if subtitle else ""))
         if app_id in SHORTCUTS:
             content.add(label(SHORTCUTS[app_id], "shortcut"))
         self.add(content)
-
-    def show_overflow(self, _row, _x, _y, _keyboard, tooltip, text):
-        lines = text.get_children()
-        if any(line.get_layout().is_ellipsized() for line in lines):
-            tooltip.set_text("\n".join(line.get_text() for line in lines))
-            return True
-        return False
-
-
-def shape(width, height, radius):
-    """Round the popup and clip its reveal on X11, including uncomposited displays."""
-    radius = min(radius, height // 2, width // 2)
-    region = cairo.Region(cairo.RectangleInt(0, radius, width, max(1, height - 2*radius)))
-    for y in range(radius):
-        inset = math.ceil(radius - math.sqrt(radius*radius - (radius-y-.5)**2))
-        for row in (y, height - y - 1):
-            region.union(cairo.RectangleInt(inset, row, width-2*inset, 1))
-    return region
 
 
 class Launcher(Gtk.Window):
@@ -103,8 +79,6 @@ class Launcher(Gtk.Window):
         self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.connect("button-press-event", self.outside_click)
         self.connect("key-press-event", self.key_pressed)
-        self.motion = Motion(self)
-        self.progress = 0
         self.opened = False
         self.panel = None
         self.catalog, self.results = [], []
@@ -114,7 +88,7 @@ class Launcher(Gtk.Window):
 
         outer = styled(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "launcher")
         self.add(outer)
-        heading = styled(Gtk.Box(spacing=8), "heading")
+        heading = styled(Gtk.Box(), "heading")
         outer.add(heading)
         self.search = styled(Gtk.SearchEntry(), "search")
         # GTK 3 hides its native placeholder as soon as the entry gains focus.
@@ -128,12 +102,6 @@ class Launcher(Gtk.Window):
         self.search.connect("changed", lambda _entry: self.filter())
         self.search.connect("activate", lambda _entry: self.launch_selected())
         heading.pack_start(search_area, True, True, 0)
-        escape = styled(Gtk.Button(label="Esc"), "keycap")
-        escape.set_valign(Gtk.Align.CENTER)
-        escape.get_accessible().set_name("Close applications")
-        escape.set_tooltip_text("Close applications")
-        escape.connect("clicked", lambda _button: self.close_menu())
-        heading.add(escape)
 
         self.scroll = Gtk.ScrolledWindow()
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -150,8 +118,7 @@ class Launcher(Gtk.Window):
         self.count.set_ellipsize(Pango.EllipsizeMode.END)
         footer.pack_start(self.count, True, True, 0)
         self.count.set_xalign(0)
-        footer.add(label("↑ ↓  Select", "hint"))
-        footer.add(label("↵  Open", "hint"))
+        footer.add(label("Esc to close", "hint"))
         outer.add(footer)
         outer.show_all()
 
@@ -244,12 +211,6 @@ class Launcher(Gtk.Window):
             return True
         return False
 
-    def set_progress(self, progress):
-        self.progress = progress
-        width, height = self.get_size()
-        visible = max(1, round(height*progress))
-        self.get_window().shape_combine_region(shape(width, visible, 9), 0, 0)
-
     def open_menu(self, panel):
         if self.panel:
             self.panel.apps.get_style_context().remove_class("open")
@@ -259,24 +220,21 @@ class Launcher(Gtk.Window):
         panel.apps.get_style_context().add_class("open")
         self.set_transient_for(panel)
         x, y, width, height = panel.bounds
-        self.move(x+8, y+HEIGHT+6)
+        self.move(x, y + HEIGHT)
         if self.search.get_text():
             self.search.set_text("")  # The changed signal also filters the list.
         else:
             self.filter()
-        available = height - HEIGHT - 14
-        # Fit the bundled apps and the live installer without a lone hidden row.
-        rows = min(9, max(2, len(self.catalog)), max(1, (available - 96) // ROW_HEIGHT))
-        self.set_size_request(min(400, width-16), min(96 + rows * ROW_HEIGHT, available))
+        available = max(1, height - HEIGHT - 4)
+        # Keep a stable menu size when searching, scrolling larger catalogs.
+        rows = min(12, max(2, len(self.catalog)), max(1, (available - MENU_CHROME) // ROW_HEIGHT))
+        self.set_size_request(min(320, width), min(MENU_CHROME + rows * ROW_HEIGHT, available))
         self.opened = True
-        self.realize()
-        self.set_progress(0)
         self.show()
         self.search.grab_focus()
         self.get_display().get_default_seat().grab(
             self.get_window(), Gdk.SeatCapabilities.ALL_POINTING | Gdk.SeatCapabilities.KEYBOARD,
             True, None, None, None)
-        self.motion.run(150, self.set_progress)
 
     def close_menu(self):
         if not self.opened:
@@ -285,5 +243,4 @@ class Launcher(Gtk.Window):
         self.get_display().get_default_seat().ungrab()
         self.panel.apps.get_style_context().remove_class("open")
         self.panel.apps.set_has_tooltip(True)
-        initial = self.progress
-        self.motion.run(100, lambda f: self.set_progress(initial*(1-f)), self.hide)
+        self.hide()

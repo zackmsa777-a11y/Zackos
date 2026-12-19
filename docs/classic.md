@@ -1,0 +1,46 @@
+# ZackOS Classic
+
+Classic is the current desktop in the source tree. The [v5.12 Orbit release](v5.12.md) still ships the previous desktop. You can [build a new ISO](build.md#refresh-the-installer-and-desktop) or [switch an existing i3 account](#switch-an-existing-v512-i3-account).
+
+## Try it
+
+Choose **Try or install ZackOS** in the [boot menu](images/classic/grub.png), then **Try ZackOS**. Click **Applications** or press **Super+D**. Type a name, command or keyword and press **Enter**. The live menu includes a shortcut back to setup.
+
+![The live Applications menu with the installer and eight programs](images/classic/live-apps.png)
+
+Click **1** through **5** to switch workspaces. Hover for their names. **Super+Shift+2** sends the focused window to the second workspace and **Super+2** takes you there. The panel shows the active window title and clock. When there is space, it also shows the network state, volume if a mixer is present, and date.
+
+**Super+Enter** opens [Kitty at a Zsh prompt](images/classic/kitty.png). Run `fastfetch` for [system information](images/classic/fastfetch.png). Press **Super+F2** to open Thunar beside the terminal.
+
+![Kitty and Thunar tiled in the same workspace](images/classic/thunar.png)
+
+See [desktop settings](../installer/README.md#desktop-and-system-settings) for the optional Orbit background, CPU and memory meters, automatic Fastfetch and the KDE Plasma X11 layout.
+
+## Install from the ISO
+
+Open **Applications → Install ZackOS**. For an offline graphical installation choose **i3**. A new installation erases the entire selected disk. Check its model, capacity and device path on the review screen.
+
+[Welcome](images/classic/live-installer.png) · [Disk review](images/classic/review.png) · [Startup](images/classic/boot-splash.png) · [Sign in](images/classic/login.png) · [Installed applications](images/classic/launcher.png) · [Installation guide](../installer/README.md)
+
+## Switch an existing v5.12 i3 account
+
+The optional [desktop switch](../installer/classic-i3.py) changes i3, the panel, the menu, Kitty and Zsh for one user. It also loads Classic XTerm colors if you have no `~/.Xresources`. The system boot menu, LightDM and other accounts stay as they are.
+
+Run these commands as the desktop user in the source tree's `installer/` directory or in the extracted i3 kit. Running the script without an argument only checks compatibility.
+
+```sh
+python3 classic-i3.py check
+python3 classic-i3.py apply
+```
+
+Save your work, sign out with **Super+Shift+E**, then **E**, and sign back in. A reload leaves the old panel process running.
+
+The switch compares `~/.config/i3/config`, `~/.config/kitty/kitty.conf` and `~/.zshrc` with their originals in `/etc/skel`. It stops if a file differs, is missing or is redirected. It saves all three files under `~/.config/zackos-classic/` before linking the new settings. Keep that directory while Classic is active.
+
+To return to Orbit, run the following from the same directory and sign out and back in again.
+
+```sh
+python3 classic-i3.py restore
+```
+
+Restore keeps your Classic files in a directory named `~/.config/zackos-classic-saved-*`. If an editor replaced a settings link with a new file, the switch stops to protect your edits. Keep a copy of that file before restoring its link.

@@ -49,10 +49,11 @@ class MediaTests(unittest.TestCase):
         providers = [p.relative_to(INSTALLER) for p in (INSTALLER / "providers").glob("*.py")]
         for name in ("zackinstall", "zackinstall.py", "accounts.py", "core.py", *providers,
                      "live/backend.py", "live/session.py", "live/gui.py", "desktop/panel/main.py",
-                     "branding/grub/theme.txt", "desktop/plasma/share/konsole/ZackOS Orbit.profile"):
+                     "branding/grub/theme.txt", "branding/grub/flat_c.png", "desktop/panel/volume.conf",
+                     "desktop/i3.conf", "desktop/login/avatar.png", "desktop/plasma/share/konsole/ZackOS Orbit.profile"):
             self.assertEqual((payload / name).read_bytes(), (INSTALLER / name).read_bytes())
         wallpaper, = payload.glob("desktop/plasma/share/wallpapers/*/contents/images/*.png")
-        self.assertEqual(wallpaper.read_bytes(), (payload / "desktop/login/sign-in.png").read_bytes())
+        self.assertEqual(wallpaper.read_bytes(), (payload / "desktop/orbit.png").read_bytes())
         self.assertEqual((payload / "boot/zack-splash").read_text(), "splash\n")
 
     def test_staged_installer_imports(self):

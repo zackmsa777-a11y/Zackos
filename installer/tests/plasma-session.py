@@ -45,15 +45,18 @@ if sys.argv[1] == "layout":
         })
     }))))"""))
     print(json.dumps(layout), flush=True)
-    assert sorted(p["edge"] for p in layout) == ["bottom", "top"], layout
-    assert all(p["floating"] for p in layout), layout
-    top = next(p for p in layout if p["edge"] == "top")
-    top_widgets = {w["type"]: w for w in top["widgets"]}
-    assert top_widgets["org.kde.plasma.kickoff"]["icon"] == "zackos-orbit"
-    assert "org.kde.plasma.digitalclock" in top_widgets and "org.kde.plasma.systemtray" in top_widgets
-    dock = next(p for p in layout if p["edge"] == "bottom")
-    assert dock["length"] == "fit", dock
-    pins = next(w["launchers"] for w in dock["widgets"] if w["type"] == "org.kde.plasma.icontasks")
+    assert len(layout) == 1, layout
+    bar = layout[0]
+    assert bar["edge"] == "bottom" and not bar["floating"] and bar["length"] == "fill", bar
+    widgets = {w["type"]: w for w in bar["widgets"]}
+    assert widgets["org.kde.plasma.kickoff"]["icon"] == "zackos-orbit"
+    for widget in ("pager", "digitalclock", "systemtray", "showdesktop"):
+        assert "org.kde.plasma." + widget in widgets, widgets
+    assert "org.kde.plasma.icontasks" not in widgets
+    wallpapers = json.loads(plasma("evaluateScript",
+        "string:print(JSON.stringify(desktopsForActivity(currentActivity()).map(d => d.wallpaperPlugin)))"))
+    assert set(wallpapers) == {"org.kde.color"}, wallpapers
+    pins = widgets["org.kde.plasma.taskmanager"]["launchers"]
     for app in ("org.kde.dolphin", "org.kde.konsole", "systemsettings"):
         assert "applications:" + app + ".desktop" in pins, pins
 elif sys.argv[1] == "launcher":

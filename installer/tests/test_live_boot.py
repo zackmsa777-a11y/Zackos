@@ -65,6 +65,30 @@ blkid() { [ "$5" = ./dev/nvme0n1p1 ] && echo ZACKPERSIST; }
         self.assertNotIn("./dev/loop0", result.stdout)
         return result.stdout
 
+    def test_live_machine_name_replaces_only_build_default(self):
+        hostname = self.root / "newroot/etc/hostname"
+        hosts = self.root / "newroot/etc/hosts"
+        hostname.write_text("lfs\n")
+        hosts.write_text("127.0.0.1 localhost\n")
+        self.boot()
+        self.assertEqual(hostname.read_text(), "zackos-live\n")
+        self.assertEqual(hosts.read_text(), "127.0.0.1 localhost\n127.0.1.1 zackos-live\n")
+        hostname.write_text("my-live-usb\n")
+        self.boot()
+        self.assertEqual(hostname.read_text(), "my-live-usb\n")
+        self.assertEqual(hosts.read_text().count("zackos-live"), 1)
+
+    def test_saved_machine_name_is_preserved_even_if_named_lfs(self):
+        self.marker.touch()
+        saved = self.root / "mnt/persist/upper/etc"
+        saved.mkdir(parents=True)
+        (saved / "hostname").write_text("lfs\n")
+        hostname = self.root / "newroot/etc/hostname"
+        hostname.write_text("lfs\n")
+        self.boot()
+        self.assertEqual(hostname.read_text(), "lfs\n")
+        self.assertFalse((self.root / "newroot/etc/hosts").exists())
+
     def test_nvme_persistence_requires_opt_in(self):
         self.assertNotIn("-o rw", self.boot())
         self.marker.touch()

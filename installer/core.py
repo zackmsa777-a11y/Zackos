@@ -621,7 +621,6 @@ def configure_lightdm(session_name):
         "lightdm.pam": "etc/pam.d/lightdm",
         "lightdm-greeter.pam": "etc/pam.d/lightdm-greeter",
         f"{session_name}.desktop": f"usr/share/xsessions/{session_name}.desktop",
-        "sign-in.png": "usr/share/backgrounds/zackos/sign-in.png",
         "avatar.png": "usr/share/pixmaps/zackos-avatar.png",
     }
     for name, destination in files.items():
@@ -680,7 +679,7 @@ def install_plasma_x11():
     prepare_x11_session()
     desktop = Path(__file__).with_name("desktop") / "plasma"
     target = Path(TARGET)
-    # Copy the shared Orbit artwork into a self-contained KDE wallpaper package.
+    # Bundle Orbit for the wallpaper chooser, independently of the default solid color.
     shutil.copytree(desktop / "share", target / "usr/share", dirs_exist_ok=True)
     shutil.copytree(desktop / "config", target / "etc/xdg", dirs_exist_ok=True)
     session = target / "etc/X11/zackos-session"

@@ -7,7 +7,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 
-from PIL import Image, ImageChops, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageStat
 
 HERE = Path(__file__).resolve().parent
 VM = runpy.run_path(str(HERE / "test-vm-install.py"))
@@ -39,10 +39,8 @@ def sign_in(vm, disk, password):
 
 
 def capture_wallpaper(vm, output):
-    # Wait for both the wallpaper and the bottom dock to finish appearing.
-    with Image.open(HERE / "desktop/login/sign-in.png") as source:
-        art = source.convert("RGB")
-    until = time.monotonic() + 45
+    # Require the plain desktop and a panel at both ends of the bottom edge.
+    until = time.monotonic() + (150 if vm.options.accel == "tcg" else 45)
     ready = False
     while time.monotonic() < until:
         vm.screen(output)
@@ -50,21 +48,23 @@ def capture_wallpaper(vm, output):
             frame = source.convert("RGB")
         w, h = frame.size
         area = (w//10, h//4, 9*w//10, 3*h//4)
-        difference = ImageChops.difference(frame, ImageOps.fit(art, frame.size))
-        dock = (w//2-w//16, h-h//14, w//2+w//16, h-4)
-        visible = max(ImageStat.Stat(difference.crop(area)).mean) < 10 and max(ImageStat.Stat(difference.crop(dock)).mean) > 18
+        difference = ImageChops.difference(frame, Image.new("RGB", frame.size, "#303438"))
+        ends = [(0, h-25, w//6, h-3), (5*w//6, h-25, w, h-3)]
+        visible = (max(ImageStat.Stat(difference.crop(area)).mean) < 4 and
+                   all(max(ImageStat.Stat(difference.crop(edge)).mean) > 7 for edge in ends))
         if ready and visible:
             return frame
         ready = visible
         time.sleep(.6)
-    raise RuntimeError("The Orbit wallpaper did not appear on the guest display")
+    raise RuntimeError("The charcoal desktop and bottom panel did not appear together")
 
 
 def check(vm, iso, init, out):
     root_pass, user_pass = secrets.token_hex(12), secrets.token_hex(10)
+    tcg = vm.options.accel == "tcg"
     vm.boot(iso)
-    live = VM["Serial"](vm.serial, "zackos", VM["LIVE_AUTH"])
-    live.wait("pgrep -xu live i3 && xdotool search --onlyvisible --name '^Install ZackOS$'")
+    live = VM["Serial"](vm.serial, "zackos", VM["LIVE_AUTH"], tcg=tcg)
+    VM["check_live_desktop"](vm, live, out / "live-installer.png")
     live.wait("getent hosts cache.nixos.org")
     try:
         VM["install_as_live"](live, "plasma-x11", init, root_pass, user_pass)
@@ -78,7 +78,7 @@ def check(vm, iso, init, out):
     live.sock.close()
 
     vm.boot()
-    disk = VM["Serial"](vm.serial, root_pass, VM["DISK_AUTH"])
+    disk = VM["Serial"](vm.serial, root_pass, VM["DISK_AUTH"], tcg=tcg)
     try:
         pid1 = disk.run("readlink /proc/1/exe")
         assert Path(pid1).name == {"runit": "runit", "sysvinit": "init"}[init], pid1
@@ -136,11 +136,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path)
     parser.add_argument("init", choices=("runit", "sysvinit"))
+    parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
     parser.add_argument("--memory-mib", type=int, default=4096)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    options = SimpleNamespace(video="virtio", firmware="bios", accel="kvm", move_to_sata=False, memory=args.memory_mib)
+    options = SimpleNamespace(video="virtio", firmware="bios", accel=args.accel, move_to_sata=False, memory=args.memory_mib)
     with tempfile.TemporaryDirectory(prefix="zackos-plasma-") as directory:
         vm = VM["Qemu"](Path(directory), options)
         try:

@@ -46,6 +46,21 @@ class CaptureRenderedTests(unittest.TestCase):
             self.assertEqual(saved.size, frames[-1].size)
             self.assertEqual(saved.tobytes(), frames[-1].tobytes())
 
+    def test_boot_splash_requires_the_mark_and_letters(self):
+        background = Image.new("RGB", self.blank.size, "#10191c")
+        mark = background.copy()
+        mark.paste("#d8ff62", (10, 6, 17, 13))
+        complete = mark.copy()
+        complete.paste("#f4f6ec", (19, 8, 40, 10))
+        frames = iter([self.blank, background, mark, complete])
+        self.vm.screen.side_effect = lambda path: next(frames).save(path)
+        done = Mock()
+        done.is_set.return_value = False
+        vm_install.capture_boot(self.vm, self.output, done)
+        self.assertEqual(self.vm.screen.call_count, 4)
+        with Image.open(self.output) as saved:
+            self.assertEqual(saved.tobytes(), complete.tobytes())
+
     def test_ignores_blank_frames_and_saves_the_latest_settled_frame(self):
         cursor = self.ready.copy()
         cursor.putpixel((49, 19), (0, 0, 0))

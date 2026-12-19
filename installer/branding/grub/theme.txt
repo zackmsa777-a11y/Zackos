@@ -1,31 +1,50 @@
 title-text: ""
-desktop-image: "menu.png"
-desktop-image-scale-method: "stretch"
-desktop-color: "#10191c"
+desktop-color: "#25292d"
 terminal-font: "Unifont Regular 16"
 
++ label {
+    left = 50%-196
+    top = 50%-136
+    text = "ZackOS"
+    font = "Unifont Regular 16"
+    color = "#d8ff62"
+}
++ label {
+    left = 50%+148
+    top = 50%-136
+    text = "x86-64"
+    font = "Unifont Regular 16"
+    color = "#bbc1c7"
+}
 + boot_menu {
-    left = 7%
-    top = 45%
-    width = 46%
-    height = 36%
+    left = 50%-208
+    top = 50%-96
+    width = 416
+    height = 172
     item_font = "Unifont Regular 16"
-    item_color = "#c0ceca"
-    selected_item_color = "#10191c"
-    selected_item_pixmap_style = "active_*.png"
-    item_height = 30
-    item_padding = 6
+    item_color = "#e6e8ea"
+    selected_item_color = "#1b1e21"
+    selected_item_pixmap_style = "flat_*.png"
+    item_height = 25
+    item_padding = 4
     item_spacing = 7
     icon_width = 0
     icon_height = 0
-    item_icon_space = 4
+    item_icon_space = 6
     scrollbar = false
 }
 + label {
     id = "__timeout__"
-    left = 8%
-    top = 81%
+    left = 50%-196
+    top = 50%+68
     font = "Unifont Regular 16"
-    color = "#d8ff62"
+    color = "#e6e8ea"
     text = "Starting in %d s"
+}
++ label {
+    left = 50%-196
+    top = 50%+116
+    font = "Unifont Regular 16"
+    color = "#c2c7cc"
+    text = "↑ ↓  Select    Enter  Boot    E  Edit   C  Shell"
 }

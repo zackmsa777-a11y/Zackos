@@ -1,5 +1,7 @@
 """ZackOS's i3 panel and application launcher."""
 from pathlib import Path
+import os
+import time
 import sys
 import threading
 
@@ -37,6 +39,8 @@ class DesktopPanel(Gtk.Application):
         self.refresh_pending = threading.Event()
         self.focused_window = self.focused_panel = None
         self.connection = None
+        self.mixer = None
+        self.volume = ""
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -56,10 +60,55 @@ class DesktopPanel(Gtk.Application):
         self.x11 = Display()
         self.stats = SystemStats()
         self.launcher = Launcher()
+        self.network = Gio.NetworkMonitor.get_default()
+        self.network.connect("network-changed", self.update_status)
+        self.watch_volume()
         self.refresh()
         self.update_stats()
-        GLib.timeout_add_seconds(2, self.update_stats)
+        # The default panel has no meters and only needs a minute clock.
+        if os.environ.get("ZACKOS_METERS") == "1":
+            GLib.timeout_add_seconds(2, self.update_stats)
+        else:
+            self.schedule_clock()
         threading.Thread(target=self.watch_i3, daemon=True).start()
+
+    def schedule_clock(self):
+        GLib.timeout_add(int((60 - time.time() % 60) * 1000) + 20, self.clock_tick)
+
+    def clock_tick(self):
+        self.update_stats()
+        self.schedule_clock()
+        return GLib.SOURCE_REMOVE
+
+    def update_status(self, *_):
+        for bar in self.panels.values():
+            bar.set_status(self.network.get_network_available(), self.volume)
+
+    def watch_volume(self):
+        # Share one asynchronous ALSA readout across outputs. Headless VMs
+        # normally have no mixer and should not spawn an idle helper.
+        if not any(Path("/dev/snd").glob("controlC*")):
+            return
+        try:
+            config = Path(__file__).with_name("volume.conf")
+            self.mixer = Gio.Subprocess.new(["i3status", "-c", str(config)],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
+        except GLib.Error:
+            return
+        stream = Gio.DataInputStream.new(self.mixer.get_stdout_pipe())
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.volume_changed)
+
+    def volume_changed(self, stream, result):
+        try:
+            line, _ = stream.read_line_finish_utf8(result)
+        except GLib.Error:
+            line = None
+        volume = (line or "").strip()
+        if volume != self.volume:
+            self.volume = volume
+            self.update_status()
+        if line is not None and not self.stopping.is_set():
+            stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self.volume_changed)
 
     def current_ipc(self):
         path = socket_path(self.x11)
@@ -69,11 +118,23 @@ class DesktopPanel(Gtk.Application):
 
     def do_command_line(self, command):
         args = command.get_arguments()[1:]
-        if args not in ([], ["launcher"]):
-            return 2
-        self.activate()
-        if args:
+        if not args:
+            self.activate()
+        elif args == ["launcher"]:
             self.toggle_focused()
+        elif len(args) == 2 and args[0] == "background":
+            # Set a solid X11 root pixel with the connection we already own.
+            # A plain "zackos-panel" leaves a custom wallpaper untouched.
+            self.activate()
+            screen = self.x11.screen()
+            color = screen.default_colormap.alloc_named_color(args[1])
+            if color is None:
+                return 2
+            screen.root.change_attributes(background_pixel=color.pixel)
+            screen.root.clear_area()
+            self.x11.flush()
+        else:
+            return 2
         return 0
 
     def toggle_focused(self):
@@ -170,6 +231,9 @@ class DesktopPanel(Gtk.Application):
                 self.panels[output.name] = bar
                 self.add_window(bar)
                 bar.show_all()
+                bar.set_status(self.network.get_network_available(), self.volume)
+                if not bar.chart:
+                    bar.update_stats(None, None)
                 bar.set_mode(self.mode)
             bar = self.panels[output.name]
             if output.name == selected_output and self.focused_window:
@@ -209,6 +273,8 @@ class DesktopPanel(Gtk.Application):
 
     def do_shutdown(self):
         self.stopping.set()
+        if self.mixer is not None:
+            self.mixer.force_exit()
         Gtk.Application.do_shutdown(self)
 
 

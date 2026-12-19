@@ -1,67 +1,73 @@
-* { font-family: Inter, "DejaVu Sans", sans-serif; }
-window, .shell, .body { background: #f7f8f3; color: #162c28; }
-.shell { border: 1px solid #394d4b; }
-.rail { background: #101a1f; }
-.brand { margin: 36px 28px 32px; }
-.rail-step { color: #adbfba; padding: 10px 30px; font-size: 10.5pt; font-weight: 500; }
-.rail-step.current { color: #e1ff8b; font-weight: 700; }
-.rail-number { min-width: 24px; min-height: 24px; border: 1px solid #4b625f; border-radius: 13px; font-size: 9pt; }
-.current .rail-number { background: #d8ff62; border-color: #d8ff62; color: #15241b; }
-.past .rail-number { color: #a5e0ce; border-color: #416955; }
-.body { padding: 36px 42px 24px; }
-.heading { font-size: 22.5pt; font-weight: 700; letter-spacing: -0.6px; color: #172e2b; }
-.lede { color: #4c605a; font-size: 11.25pt; }
-.legend, .disk-name { color: #233c35; font-size: 10.5pt; font-weight: 600; }
-.details { color: #4d625b; font-size: 9.75pt; }
-.fact-value { color: #1e3930; font-size: 10.5pt; font-weight: 600; }
-.footer { border-top: 1px solid #d9e0d7; padding: 16px 42px; }
-button { box-shadow: none; text-shadow: none; background-image: none; }
-button:focus, checkbutton:focus, .disk-list row:focus { outline: 2px solid #408464; outline-offset: -3px; }
-button.choice {
-    background: transparent; border: 0; border-top: 1px solid #d3dcd3;
-    border-radius: 0; color: #33624f; padding: 22px 12px;
+/* This wizard runs under both light and dark GTK themes. */
+* { font-family: Inter, "DejaVu Sans", sans-serif; transition: none; }
+window, .shell, .body { background: #f3f4f5; color: #222629; }
+.shell { border: 1px solid #454b50; }
+.wizard-header {
+    padding: 6px 12px;
+    background: #25292d;
+    color: #f1f3f5;
+    border-bottom: 1px solid #16191c;
 }
-button.choice:last-child { border-bottom: 1px solid #d3dcd3; }
-button.choice:hover { background: #e8efe4; }
-button.choice:active { background: #dceacf; }
-.choice-title { font-size: 13.5pt; font-weight: 700; color: #1b372f; }
-.choice .lede { font-size: 10.5pt; }
-button.primary, button.quiet { border-radius: 6px; padding: 7px 18px; min-height: 22px; font-size: 10.5pt; font-weight: 600; }
-button.primary { background: #d2f973; color: #162d1b; border: 1px solid #a2c653; }
-button.primary:hover { background: #dfff92; }
-button.destructive { background: #a33523; border-color: #8a2d1f; color: white; }
-button.destructive:hover { background: #8a2d1f; }
-button.destructive:focus { outline-color: white; }
-button.primary:disabled { background: #e2e8df; color: #66736b; border-color: #d1d9c9; }
-button.quiet { color: #285441; border: 1px solid #c4d0c3; background: transparent; }
-button.quiet:hover { background: #e1e9da; }
-.body button.quiet { padding: 4px 12px; min-height: 18px; font-size: 9.75pt; }
-entry, combobox button { caret-color: #172e2b; background: #fbfcf7; color: #20362c; border: 1px solid #758873; border-radius: 6px; padding: 5px 9px; min-height: 22px; box-shadow: none; }
-entry:focus { border-color: #327258; box-shadow: inset 0 0 0 1px #327258; }
-entry selection { background: #416e56; color: white; }
-combobox cellview, combobox arrow { color: #20362c; }
-.disk-list { background: #fbfcf7; border: 1px solid #cad5c6; border-radius: 8px; padding: 3px; }
-.disk-list row { color: #20362c; background: transparent; border-radius: 6px; padding: 6px 10px; }
-.disk-list row:hover { background: #eff4eb; }
-.disk-list row:selected { background: #e0efce; box-shadow: inset 3px 0 #54804c; }
-.disk-name { font-size: 9.75pt; font-weight: 700; }
-.disk-path { color: #53665c; font-size: 9pt; font-family: "DejaVu Sans Mono", monospace; }
-.error { padding: 8px 24px; background: #fbece6; color: #903719; font-size: 9pt; }
-checkbutton { color: #243d30; font-size: 9.75pt; }
-checkbutton check { background: #fcfdf8; border: 1px solid #6f826a; }
-checkbutton check:checked { background: #457849; color: white; }
-progressbar trough { background: #d8e1d2; min-height: 7px; }
-progressbar progress { background: #457849; min-height: 7px; }
-textview text { background: #182823; color: #e8f0dd; font-family: "DejaVu Sans Mono", monospace; font-size: 8.25pt; }
-.review-box { border-top: 1px solid #d3dcd3; border-bottom: 1px solid #d3dcd3; padding: 20px 0; }
+.wizard-header .title { font-size: 10.5pt; font-weight: bold; }
+.step { color: #d0d6db; font-size: 9.75pt; }
+.body { padding: 22px 26px 18px; }
+.heading { font-size: 16.5pt; font-weight: bold; color: #202428; }
+.lede { color: #424c55; font-size: 10.5pt; }
+.legend, .fact-value, .disk-name { color: #222629; font-size: 10pt; font-weight: 600; }
+.details { color: #46525b; font-size: 9.75pt; }
+.footer { border-top: 1px solid #bcc3c9; padding: 11px 22px; background: #e5e8ea; }
+button, entry, checkbutton check, .disk-list, progressbar trough, progressbar progress {
+    border-radius: 2px;
+    box-shadow: none;
+    text-shadow: none;
+}
+button, combobox button {
+    min-height: 22px;
+    padding: 5px 14px;
+    font-size: 10pt;
+    background: linear-gradient(#ffffff, #e5e8eb);
+    color: #242b31;
+    border: 1px solid #8f999f;
+}
+button:hover { background: #e3edf5; border-color: #61788c; }
+button:active { background: #d1dce6; }
+button:focus, checkbutton:focus, .disk-list row:focus {
+    outline: 2px solid #375f80;
+    outline-offset: -3px;
+}
+button.choice { padding: 14px; color: #405569; }
+.choice-title { font-size: 11.25pt; font-weight: bold; color: #253848; }
+.choice .lede { font-size: 10pt; }
+button.primary { background: #405569; color: #fff; border-color: #2b4054; }
+button.primary:hover { background: #344a60; }
+button.destructive { background: #a33523; border-color: #8a2d1f; }
+button.destructive:hover { background: #842918; }
+button.primary:focus { outline-color: white; }
+button:disabled, button.primary:disabled { background: #dfe2e5; color: #60686d; border-color: #bdc4c9; }
+.body button.quiet { padding: 2px 10px; min-height: 20px; font-size: 9.75pt; }
+entry, combobox button { padding: 4px 8px; font-size: 10pt; }
+entry { background: white; color: #222629; border: 1px solid #879198; caret-color: #222629; min-height: 22px; }
+entry:focus { border-color: #375f80; box-shadow: inset 0 0 0 1px #375f80; }
+entry selection { background: #405569; color: white; }
+combobox cellview, combobox arrow { color: #222629; }
+.disk-list { background: white; border: 1px solid #9ba5ae; }
+.disk-list row { color: #384b5b; background: transparent; padding: 6px 10px; }
+.disk-list row:hover { background: #edf2f6; }
+.disk-list row:selected { background: #d4e2ef; box-shadow: inset 3px 0 #375f80; }
+.disk-path { color: #414e59; font-size: 9pt; font-family: "DejaVu Sans Mono", monospace; }
+.error { padding: 8px 20px; background: #fbece6; color: #903719; font-size: 9.75pt; }
+checkbutton { color: #222629; font-size: 10pt; }
+checkbutton check { background: white; border: 1px solid #77828c; }
+checkbutton check:checked { background: #405569; color: white; }
 checkbutton.erase { color: #902f1a; font-weight: 600; }
 checkbutton.erase check:checked { background: #a33523; }
-progressbar trough, progressbar progress { border: none; }
-expander title { color: #285441; }
-.compact .body { padding: 22px 24px 18px; }
-.compact .footer { padding: 12px 24px; }
-.compact .brand { margin: 24px 18px; }
-.compact .rail-step { padding: 8px 20px; }
-.compact .heading { font-size: 18.75pt; }
-.compact .lede { font-size: 10.5pt; }
-.compact button.choice { padding: 14px 8px; }
+progressbar trough, progressbar progress { border: none; min-height: 10px; }
+progressbar trough { background: #d1d8dd; }
+progressbar progress { background: #405569; }
+textview text { background: #1b1e21; color: #e6e8ea; font-family: "DejaVu Sans Mono", monospace; font-size: 9pt; }
+.review-box { border: 1px solid #bec6cd; padding: 13px; background: white; }
+expander title { color: #324c65; }
+.compact .body { padding: 14px 16px 12px; }
+.compact .footer { padding: 8px 14px; }
+.compact .heading { font-size: 15pt; }
+.compact button.choice { padding: 10px; }

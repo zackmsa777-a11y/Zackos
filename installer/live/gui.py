@@ -7,11 +7,9 @@ import socket
 import sys
 import time
 
-import cairo
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-gi.require_foreign("cairo")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 HERE = Path(__file__).resolve().parent
@@ -73,27 +71,6 @@ def choices(values, initial):
     return w
 
 
-class Planet(Gtk.DrawingArea):
-    """Reuse the unlettered half of the Orbit wallpaper at panel resolution."""
-    def __init__(self):
-        super().__init__()
-        self.art = GdkPixbuf.Pixbuf.new_from_file_at_scale(
-            str(HERE.parent / "desktop/orbit.png"), 800, 500, True)
-        self.connect("draw", self.paint)
-
-    def paint(self, area, cr):
-        width, height = area.get_allocated_width(), area.get_allocated_height()
-        # Anchor the planet at the lower right and fade the stars into the rail.
-        scale = max(width / 415, height / 500)
-        cr.scale(scale, scale)
-        Gdk.cairo_set_source_pixbuf(cr, self.art, width / scale - 735, height / scale - 500)
-        mask = cairo.LinearGradient(0, 0, 0, min(85, height / scale))
-        mask.add_color_stop_rgba(0, 0, 0, 0, 0)
-        mask.add_color_stop_rgba(1, 0, 0, 0, 1)
-        cr.mask(mask)
-        return False
-
-
 class Wizard(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Install ZackOS")
@@ -102,48 +79,37 @@ class Wizard(Gtk.ApplicationWindow):
         self.set_position(Gtk.WindowPosition.CENTER)
         display = Gdk.Display.get_default()
         rect = (display.get_primary_monitor() or display.get_monitor(0)).get_workarea()
-        self.compact = rect.width < 900 or rect.height < 590
-        width = min(920, rect.width-24)
-        self.set_default_size(width, min(570, rect.height-32))
+        self.compact = rect.width < 700 or rect.height < 520
+        self.set_default_size(min(680, rect.width-24), min(476, rect.height-24))
         self.page = 0
         self.disk = None
         self.phase = "ready"
         self.auto_at = None
         self.started_here = False
         self.fields = {}
-        self.rail_steps = []
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.closed = self.polling = self.submitting = False
         self.last_log = None
-        shell = style(Gtk.Box(), "shell")
+        shell = style(column(), "shell")
         if self.compact:
             style(shell, "compact")
         self.add(shell)
-        rail = style(column(), "rail")
-        rail.set_size_request(260 if rect.width >= 900 else 195, -1)
-        shell.pack_start(rail, False, False, 0)
-        brand = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(
-            str(HERE.parent / "branding/wordmark.png"), 148, 42, True))
-        brand.set_halign(Gtk.Align.START)
-        rail.add(style(brand, "brand"))
-        for n, title in enumerate(STEPS, 1):
-            row = style(Gtk.Box(spacing=12), "rail-step")
-            number = style(Gtk.Label(label=str(n)), "rail-number")
-            row.add(number)
-            row.add(Gtk.Label(label=title))
-            rail.add(row)
-            self.rail_steps.append((row, number))
-        rail.pack_end(Planet(), True, True, 0)
-
-        right = column()
-        shell.pack_start(right, True, True, 0)
+        header = style(Gtk.Box(spacing=8), "wizard-header")
+        mark = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+            str(HERE.parent / "desktop/login/avatar.png"), 22, 22, True)
+        header.add(Gtk.Image.new_from_pixbuf(mark))
+        header.pack_start(label("ZackOS Installer", "title"), True, True, 0)
+        self.step = label("", "step")
+        header.pack_end(self.step, False, False, 0)
+        shell.add(header)
         self.scroll = Gtk.ScrolledWindow()
         self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.scroll.set_overlay_scrolling(False)
-        right.pack_start(self.scroll, True, True, 0)
+        shell.pack_start(self.scroll, True, True, 0)
         body = style(column(), "body")
         self.scroll.add(body)
         self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
         self.stack.set_homogeneous(False)
         body.pack_start(self.stack, True, True, 0)
         self.pages = [self.welcome(), self.destination(), self.account(), self.review(), self.progress_page()]
@@ -155,19 +121,14 @@ class Wizard(Gtk.ApplicationWindow):
         self.errors.set_propagate_natural_height(True)
         self.errors.set_max_content_height(84)
         self.errors.add(self.notice)
-        right.add(self.errors)
+        shell.add(self.errors)
         self.footer = style(Gtk.Box(spacing=10), "footer")
-        right.pack_end(self.footer, False, False, 0)
+        shell.pack_end(self.footer, False, False, 0)
         self.back = button("Back", "quiet", self.previous)
         self.forward = button("Continue", "primary", self.next)
         self.footer.pack_start(self.back, False, False, 0)
         self.footer.pack_end(self.forward, False, False, 0)
-        # Measure all pages with the user's font scaling before showing the
-        # window. Drop the sidebar if a later page would widen it off-screen.
         shell.show_all()
-        self.stack.set_hhomogeneous(True)
-        rail.set_visible(rect.width >= 630 and shell.get_preferred_width().minimum_width <= width)
-        self.stack.set_hhomogeneous(False)
         self.go(0)
         self.show()
         self.poll()
@@ -203,32 +164,31 @@ class Wizard(Gtk.ApplicationWindow):
         self.errors.get_vadjustment().set_value(0)
 
     def heading(self, title, subtitle):
-        box = column(8)
+        box = column(5)
         box.add(label(title, "heading", True))
         box.add(label(subtitle, "lede", True))
         return box
 
     def welcome(self):
-        box = column(28)
+        box = column(20)
         box.set_valign(Gtk.Align.CENTER)
-        box.add(self.heading("Welcome to ZackOS", "You’re running ZackOS from the live media."))
-        actions = column()
+        box.add(self.heading("Try or install ZackOS", "You are running the live system. Choose an option to continue."))
+        actions = column(10)
         for title, detail, symbol, callback in (
-            ("Install ZackOS", "Set up your computer. The i3 desktop installs offline.",
+            ("Install ZackOS", "Choose a disk and set up an account. You can install i3 offline.",
              "drive-harddisk", self.next),
-            ("Try ZackOS", "Explore i3 without installing. Return to setup from Apps.",
+            ("Try ZackOS", "Use the desktop without installing. Reopen setup from Applications.",
              "video-display", self.previous),
         ):
             action = style(Gtk.Button(), "choice")
             action.get_accessible().set_name(title)
             action.get_accessible().set_description(detail)
-            line = Gtk.Box(spacing=18)
-            line.add(icon(symbol, 26))
-            text = column(5)
+            line = Gtk.Box(spacing=14)
+            line.add(icon(symbol, 24))
+            text = column(3)
             text.add(label(title, "choice-title"))
             text.add(label(detail, "lede", True))
             line.pack_start(text, True, True, 0)
-            line.add(icon("go-next", 17))
             action.add(line)
             action.connect("clicked", lambda _, fn=callback: fn())
             actions.add(action)
@@ -237,7 +197,7 @@ class Wizard(Gtk.ApplicationWindow):
         return box
 
     def destination(self):
-        box = column(9 if self.compact else 14)
+        box = column(8 if self.compact else 12)
         box.add(self.heading("Choose a disk", "You’ll confirm before ZackOS erases the entire disk."))
         top = Gtk.Box()
         top.pack_start(label("Available disks", "legend"), True, True, 0)
@@ -256,7 +216,7 @@ class Wizard(Gtk.ApplicationWindow):
         self.disk_hint.show()
         area = Gtk.ScrolledWindow()
         area.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        area.set_min_content_height(106)
+        area.set_min_content_height(86 if self.compact else 104)
         area.add(self.disklist)
         box.pack_start(area, True, True, 0)
         opts = Gtk.Box(spacing=18, homogeneous=True)
@@ -342,9 +302,9 @@ class Wizard(Gtk.ApplicationWindow):
             self.forward.set_sensitive(self.disk is not None)
 
     def account(self):
-        box = column(20)
+        box = column(12 if self.compact else 17)
         box.add(self.heading("Create your account", "Use your login password for sudo and the root password for su."))
-        grid = Gtk.Grid(column_spacing=18, row_spacing=18, column_homogeneous=True)
+        grid = Gtk.Grid(column_spacing=16, row_spacing=10 if self.compact else 14, column_homogeneous=True)
         for index, (key, title, default, secret) in enumerate((
             ("username", "Username", "zack", False), ("hostname", "Computer name", "zackos", False),
             ("user_password", "Your password", "", True), ("user_confirm", "Confirm your password", "", True),
@@ -377,9 +337,9 @@ class Wizard(Gtk.ApplicationWindow):
             entries[entries.index(field)+1].grab_focus()
 
     def review(self):
-        box = column(20)
+        box = column(12 if self.compact else 17)
         box.add(self.heading("Review installation", "Check the device name and size before you install."))
-        self.summary = style(column(12), "review-box")
+        self.summary = style(column(8), "review-box")
         box.add(self.summary)
         self.erase = style(Gtk.CheckButton(), "erase")
         self.erase.connect("toggled", lambda w: self.forward.set_sensitive(w.get_active()) if self.page == 3 else None)
@@ -443,15 +403,7 @@ class Wizard(Gtk.ApplicationWindow):
         self.footer.set_visible(page != 0)
         self.stack.set_visible_child_name(str(page))
         self.scroll.get_vadjustment().set_value(0)
-        for n, (row, number) in enumerate(self.rail_steps):
-            ctx = row.get_style_context()
-            for name in ("past", "current"):
-                ctx.remove_class(name)
-            if n < page:
-                ctx.add_class("past")
-            elif n == page:
-                ctx.add_class("current")
-            number.set_text("✓" if n < page else str(n+1))
+        self.step.set_text(f"Step {page+1} of {len(STEPS)}" if page < len(STEPS) else "")
         self.back.set_label("Back")
         self.forward.set_visible(True)
         self.forward.set_sensitive(True)

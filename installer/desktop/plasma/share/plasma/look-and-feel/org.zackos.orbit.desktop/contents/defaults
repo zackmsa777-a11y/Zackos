@@ -10,9 +10,6 @@ Theme=breeze-dark
 [plasmarc][Theme]
 name=default
 
-[Wallpaper]
-Image=ZackOSOrbit
-
 [kcminputrc][Mouse]
 cursorTheme=breeze_cursors
 

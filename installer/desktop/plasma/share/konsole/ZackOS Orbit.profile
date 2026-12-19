@@ -3,17 +3,17 @@ ColorScheme=ZackOSOrbit
 Font=DejaVu Sans Mono,11,-1,7,50,0,0,0,1,0
 
 [Cursor Options]
-CursorShape=1
+CursorShape=0
 UseCustomCursorColor=true
-CustomCursorColor=216,255,98
-CustomCursorTextColor=16,25,28
+CustomCursorColor=197,210,161
+CustomCursorTextColor=27,30,33
 
 [General]
 Name=ZackOS Orbit
 Parent=FALLBACK/
 TerminalColumns=80
 TerminalRows=24
-TerminalMargin=10
+TerminalMargin=6
 
 [Scrolling]
 HistoryMode=1

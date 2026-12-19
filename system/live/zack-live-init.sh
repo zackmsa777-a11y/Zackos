@@ -124,6 +124,13 @@ if [ -f /newroot/etc/fstab ]; then
     sed -i 's|^[[:space:]]*[^#[:space:]][^[:space:]]*[[:space:]][[:space:]]*/[[:space:]].*|overlay / overlay defaults 0 0|' \
         /newroot/etc/fstab || rescue "Cannot prepare the live filesystem table."
 fi
+# Identify the live shell without overwriting a saved machine name.
+if [ ! -e "$UPPERDIR/etc/hostname" ] && [ "$(cat /newroot/etc/hostname 2>/dev/null)" = lfs ]; then
+    echo zackos-live > /newroot/etc/hostname
+    if [ ! -e "$UPPERDIR/etc/hosts" ]; then
+        echo "127.0.1.1 zackos-live" >> /newroot/etc/hosts
+    fi
+fi
 touch /newroot/fastboot
 mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/mnt/cdrom /newroot/mnt/persist
 if [ -n "$PERSISTDEV" ]; then

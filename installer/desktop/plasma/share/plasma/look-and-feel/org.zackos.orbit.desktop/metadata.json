@@ -2,7 +2,7 @@
     "KPlugin": {
         "Id": "org.zackos.orbit.desktop",
         "Name": "ZackOS Orbit",
-        "Description": "A charcoal Plasma desktop with chartreuse accents and a floating dock.",
+        "Description": "A charcoal desktop with one bottom panel and a traditional taskbar.",
         "Authors": [
             {
                 "Name": "ZackOS"

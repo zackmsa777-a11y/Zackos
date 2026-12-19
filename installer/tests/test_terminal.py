@@ -45,18 +45,27 @@ class TerminalTests(unittest.TestCase):
             os.close(master)
         return calls.read_text().strip()
 
-    def test_summary_only_at_a_fresh_graphical_prompt(self):
-        self.assertEqual(self.launch(KITTY_WINDOW_ID="1"), "fetch")
-        self.assertEqual(self.launch(KONSOLE_VERSION="250400"), "fetch")
-        self.assertEqual(self.launch(KITTY_WINDOW_ID="1", ZACKOS_FETCH_SHOWN="1"), "")
-        self.assertEqual(self.launch(KITTY_WINDOW_ID="1", command=True), "")
-        self.assertEqual(self.launch(), "")
+    def test_graphical_shells_start_with_only_a_prompt(self):
+        self.assertEqual(self.launch(KITTY_WINDOW_ID="1"), "")
+        prompt = re.sub(r"\x1b\[[0-9;]*m", "", (self.home / "prompt").read_text()).strip()
+        self.assertRegex(prompt, r"^[^@]+@[^:]+:.*terminal \[1\] [%#]$")
+        self.assertEqual(self.launch(KONSOLE_VERSION="250400"), "")
+        self.assertEqual(self.launch(KITTY_WINDOW_ID="1", ZACKOS_FASTFETCH="0"), "")
 
-    def test_tiled_windows(self):
+    def test_opt_in_summary_only_at_a_fresh_graphical_prompt(self):
+        env = dict(ZACKOS_FASTFETCH="1")
+        self.assertEqual(self.launch(KITTY_WINDOW_ID="1", **env), "fetch")
+        self.assertEqual(self.launch(KONSOLE_VERSION="250400", **env), "fetch")
+        self.assertEqual(self.launch(KITTY_WINDOW_ID="1", ZACKOS_FETCH_SHOWN="1", **env), "")
+        self.assertEqual(self.launch(KITTY_WINDOW_ID="1", command=True, **env), "")
+        self.assertEqual(self.launch(**env), "")
+
+    def test_opt_in_summary_respects_tiled_windows(self):
+        env = dict(KITTY_WINDOW_ID="1", ZACKOS_FASTFETCH="1")
         for cols, rows in ((48, 24), (90, 12)):
-            self.assertIn("--logo none", self.launch(cols, rows, KITTY_WINDOW_ID="1"))
-        self.assertEqual(self.launch(32, 24, KITTY_WINDOW_ID="1"), "")
-        self.assertEqual(self.launch(80, 7, KITTY_WINDOW_ID="1"), "")
+            self.assertIn("--logo none", self.launch(cols, rows, **env))
+        self.assertEqual(self.launch(32, 24, **env), "")
+        self.assertEqual(self.launch(80, 7, **env), "")
 
     def test_long_directory_leaves_room_for_input_and_shows_failure(self):
         self.launch(cols=40)

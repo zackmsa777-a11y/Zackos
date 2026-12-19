@@ -1,4 +1,4 @@
-/* Early userspace animation on a Linux KMS dumb buffer. No X server or GPU
+/* Static startup logo on a Linux KMS dumb buffer. No X server or GPU
  * acceleration is needed. The display service signals us before starting X. */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -18,8 +18,6 @@
 #include <xf86drmMode.h>
 
 #define PAPER 0x10191c
-#define PELLET 0xd8ff62
-#define IVORY 0xf8f9ee
 
 struct screen {
     int fd, width, height, stride;
@@ -27,7 +25,6 @@ struct screen {
     struct drm_mode_create_dumb buffer;
     drmModeCrtc *previous;
     uint32_t *pixels;
-    double scale;
 };
 
 static volatile sig_atomic_t stopped;
@@ -80,9 +77,11 @@ static bool select_output(struct screen *s, drmModeModeInfo *mode) {
 }
 
 static void paint_logo(struct screen *s, const png_image *logo, const uint8_t *rgb) {
-    s->scale = fmin((double)s->width / logo->width, (double)s->height / logo->height);
-    int w = (int)(logo->width * s->scale);
-    int h = (int)(logo->height * s->scale);
+    /* Cap the wordmark at 232 px, with room around it on small displays. */
+    double fit = fmin((double)s->width / logo->width, (double)s->height / logo->height);
+    double scale = fmin(0.625, fit * 0.5);
+    int w = (int)(logo->width * scale);
+    int h = (int)(logo->height * scale);
     int left = (s->width - w) / 2, top = (s->height - h) / 2;
     for (int y = 0; y < s->height; y++) {
         uint32_t *row = s->pixels + (size_t)y * s->stride;
@@ -117,36 +116,6 @@ static bool start_screen(struct screen *s, const png_image *logo, const uint8_t 
     if (drmModeSetCrtc(s->fd, s->crtc, s->fb, 0, 0, &s->connector, 1, &mode)) return false;
     drmModeDirtyFB(s->fd, s->fb, NULL, 0);
     return true;
-}
-
-static void animate(struct screen *s, double elapsed) {
-    const double leg = 1.45;
-    double t = fmod(elapsed, 2 * leg) / leg;
-    int facing = t < 1.0 ? 1 : -1;
-    double head = -110 + 220 * (t < 1.0 ? t : 2.0 - t);
-    double mouth = 0.07 + 0.85 * (0.5 - 0.5 * cos(elapsed * 28));
-    int cx = s->width / 2, cy = s->height / 2 + (int)(80 * s->scale);
-    int half = (int)ceil(123 * s->scale), tall = (int)ceil(12 * s->scale);
-    for (int py = cy - tall; py <= cy + tall; py++) {
-        double y = (py - cy) / s->scale;
-        uint32_t *row = s->pixels + (size_t)py * s->stride;
-        for (int px = cx - half; px <= cx + half; px++) {
-            double x = (px - cx) / s->scale;
-            double dx = (x - head) * facing;
-            uint32_t color = PAPER;
-            double dot = round(x / 22.0) * 22.0;
-            double offset = x - dot;
-            if (fabs(dot) <= 88 && (dot - head) * facing > 0 && offset*offset + y*y < 6.25)
-                color = PELLET;
-            if (dx*dx + y*y <= 100 && (dx < 0 || fabs(y) > dx * mouth)) {
-                color = IVORY;
-                if ((dx+1)*(dx+1) + (y+5)*(y+5) < 1.8) color = PAPER;
-            }
-            row[px] = color;
-        }
-    }
-    drmModeClip clip = {cx-half, cy-tall, cx+half+1, cy+tall+1};
-    drmModeDirtyFB(s->fd, s->fb, &clip, 1);
 }
 
 static void close_screen(struct screen *s) {
@@ -189,8 +158,7 @@ int main(int argc, char **argv) {
         bool replaced = !current || current->buffer_id != s.fb;
         if (current) drmModeFreeCrtc(current);
         if (replaced) break;
-        animate(&s, now() - start);
-        usleep(40000);
+        usleep(250000);
     }
     /* Restore the previous scanout when the kernel provided one. */
     if (drmSetMaster(s.fd) == 0) {

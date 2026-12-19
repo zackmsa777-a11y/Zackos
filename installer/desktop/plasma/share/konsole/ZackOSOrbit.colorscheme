@@ -4,16 +4,16 @@ Opacity=1
 Blur=false
 
 [Background]
-Color=16,25,28
+Color=27,30,33
 
 [BackgroundIntense]
 Color=21,33,38
 
 [BackgroundFaint]
-Color=16,25,28
+Color=27,30,33
 
 [Foreground]
-Color=233,239,229
+Color=230,232,234
 
 [ForegroundIntense]
 Color=245,247,238
@@ -43,7 +43,7 @@ Color=202,128,110
 Color=152,214,170
 
 [Color2Intense]
-Color=216,255,98
+Color=197,210,161
 
 [Color2Faint]
 Color=122,172,139
@@ -76,7 +76,7 @@ Color=218,197,239
 Color=157,140,178
 
 [Color6]
-Color=117,201,189
+Color=146,187,217
 
 [Color6Intense]
 Color=161,238,224

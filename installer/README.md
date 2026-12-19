@@ -1,13 +1,13 @@
 # Install and use ZackOS
 
-[Get the ISO](../README.md#get-the-iso) · [Build from source](../docs/build.md) · [Release checks](../docs/v5.12.md)
+[Build Classic](../docs/build.md) · [Desktop screenshots](../docs/classic.md) · [v5.12 Orbit guide](https://github.com/zackmsa777-a11y/Zackos/blob/v5.12-orbit/installer/README.md)
 
 In GRUB, choose **Try or install ZackOS** to start i3 as `live`. Select
-**Try ZackOS** to explore and **Apps → Install ZackOS** to return.
+**Try ZackOS** to explore and **Applications → Install ZackOS** to return.
 For [text setup](#text-installer), choose **Text installer**, log in as
 `root` with the live password `zackos` and run `zackinstall`.
 
-![ZackOS installer with Install and Try choices](../docs/images/live-installer.png)
+![ZackOS Classic installer with Install and Try choices](../docs/images/classic/live-installer.png)
 
 ## Install and boot i3 in QEMU
 
@@ -46,7 +46,7 @@ separately even if you use persistence.
    runit need internet access for Nix packages.
 2. Enter a computer name, username and passwords for your account and root.
    Click **Review**.
-3. [Review the disk](../docs/images/review.png). Verify its model, size and path. Tick **Erase all data** for that
+3. [Review the disk](../docs/images/classic/review.png). Verify its model, size and path. Tick **Erase all data** for that
    device and click **Install ZackOS**.
 4. When setup finishes, restart from disk. **Stay in live session** cancels
    the restart and returns to the desktop. **Esc** stops
@@ -62,7 +62,7 @@ be nonblank and fit in 511 UTF-8 bytes.
 If no disk appears, attach an unused writable disk and choose **Refresh**.
 Setup excludes mounted disks, live media and disks with a `ZACKPERSIST`
 volume. It rechecks the device before partitioning. If you close the window,
-the installation continues. Reopen it from **Apps** to see progress and logs.
+the installation continues. Reopen it from **Applications** to see progress and logs.
 
 Live changes stay in RAM unless an ext4 volume labeled `ZACKPERSIST` has
 a regular `persistence.conf` file at its root. **Compatibility (no persistence)**
@@ -86,19 +86,21 @@ installing i3, start setup with `zackinstall --no-reboot`.
 
 ## Desktop and system settings
 
-[LightDM sign-in](../docs/images/login.png) · [Apps menu](../docs/images/desktop.png) · [Kitty terminal](../docs/images/kitty.png)
+[LightDM sign-in](../docs/images/classic/login.png) · [Applications](../docs/images/classic/launcher.png) · [Kitty terminal](../docs/images/classic/kitty.png)
 
 ### Using i3
 
-Click **Apps** or press **Super + D**. Search by name, command or keyword.
+If you already use v5.12 i3, you can [switch to Classic and back](../docs/classic.md#switch-an-existing-v512-i3-account) without reinstalling.
+
+Click **Applications** or press **Super + D**. Search by name, command or keyword.
 Try `browser` to find Firefox. Use **↑** and **↓** to select a result and
 **Enter** to open it. **Esc** or a click outside closes the launcher.
 
-Click a workspace to switch to it. Scroll over the list to reveal more.
-Each display has a panel with a clock. Wider panels show workspace names,
-CPU history, memory usage and the date. Hover over the clock for the full
-date or a shortened title for the full window name. Animations follow GTK’s
-`gtk-enable-animations` setting.
+Click a workspace number to switch to it. Hover over a number for the
+workspace name and shortcut, or scroll the list to reveal more workspaces.
+Each display has a clock. Wider panels show the network state, volume
+when a mixer is available, and the date. Hover over the clock for the
+full date or over a shortened title for the full window name.
 
 | Shortcut | Action |
 | --- | --- |
@@ -117,24 +119,34 @@ date or a shortened title for the full window name. Animations follow GTK’s
 In the power menu, press **R** to restart, **P** to power off or **Esc**
 to cancel. **E** logs out of an installed desktop or reloads a live session.
 **L** is available on installed systems with an i3lock PAM configuration.
-Edit `~/.config/i3/config` and press **Super + Shift + C** to reload i3.
+Edit `~/.config/i3/config` and press **Super + Shift + C** to reload key bindings.
+
+* **Background.** Change `#303438` on the `zackos-panel background` line to
+  a color of your choice. To use Orbit, remove `background '#303438'`
+  from that line and uncomment the `feh` command below it. Press **Super + Shift + R**
+  to restart i3 in place and apply the background. Your windows stay open.
+* **CPU and memory.** Insert `env ZACKOS_METERS=1` immediately before
+  `zackos-panel` on its startup line. Sign out and back in. CPU history
+  appears at 720 pixels wide and memory usage at 865 pixels.
 
 ### KDE Plasma X11
 
-**ZackOS Orbit** includes a ringed planet wallpaper and floating top panel
-with **Apps**, a desktop switcher and a clock. The dock pins Dolphin,
-Konsole and System Settings and moves aside for windows. Customize panels
-in Edit Mode or use **System Settings → Colors & Themes → Global Theme**.
+The first session uses one bottom panel with **Applications**, a desktop
+switcher, a taskbar with window titles, the system tray, a clock and
+**Show Desktop**. Dolphin, Konsole and System Settings are pinned to the
+taskbar. Right-click the panel to enter Edit Mode. To use the Orbit
+wallpaper, right-click the desktop, choose **Desktop and Wallpaper** and
+switch the wallpaper type from **Plain Color** to **Image**.
 
 ### Terminal settings
 
 Kitty and Konsole start Zsh. Type a command prefix and press **↑** or **↓**
 to search history. Brackets in the prompt show a nonzero exit status.
 
-Fastfetch chooses a summary when the shell starts. At 68 columns by 18 rows
-or larger it shows the folded Z and full summary. Smaller windows with at
-least 40 columns and 9 rows show OS, kernel, memory and uptime. Below either
-minimum you get the prompt immediately. Run `fastfetch` for the full summary.
+Kitty and Konsole open at the prompt. Run `fastfetch` for system details.
+To show them automatically in new graphical terminals, add
+`export ZACKOS_FASTFETCH=1` to `~/.zshenv`. The optional summary adapts
+to the window size and stays hidden in panes smaller than 40×9 characters.
 
 Personal settings live in `~/.config/kitty/kitty.conf`, `~/.zshrc` and
 `~/.config/fastfetch/config.jsonc`. Zsh saves history in `~/.local/state/zsh/history`
@@ -177,5 +189,9 @@ a 260 MiB EFI System Partition for UEFI. GRUB finds the filesystem by UUID,
 then Linux mounts the root partition by PARTUUID without an initramfs.
 A serial console runs at 115200 baud. When `sulogin` is available, GRUB
 also offers **Recovery shell** on the local display.
+To restore the Orbit boot menu on an installed system, change
+`/boot/grub/zackos/theme.txt` to `/boot/grub/zackos/orbit.txt` on the
+`set theme` line in `/boot/grub/splash.cfg`.
+
 QEMU’s legacy VMware SVGA II adapter uses the firmware framebuffer.
 VirtualBox VMSVGA uses the native driver.

@@ -4,9 +4,17 @@ ZackOS is an x86-64 Linux distribution built from source. Boot the live image to
 
 **[Download v5.12 Orbit](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.12-orbit)** · [Installation guide](installer/README.md) · [Build and test](docs/build.md) · [All releases](https://github.com/zackmsa777-a11y/Zackos/releases)
 
-![ZackOS Orbit running i3 with the application launcher open](docs/images/desktop.png)
+## Classic desktop
+
+The current source tree boots to a charcoal i3 desktop with a 30-pixel panel, five numbered workspaces and a searchable Applications menu. The installer fits a 640×480 screen. KDE Plasma X11 uses a single bottom taskbar.
+
+![ZackOS Classic with the Applications menu open](docs/images/classic/launcher.png)
+
+[See the boot menu, installer and terminal](docs/classic.md) · [Build Classic](docs/build.md#refresh-the-installer-and-desktop) · [Switch from v5.12 i3](docs/classic.md#switch-an-existing-v512-i3-account) · [Change the desktop settings](installer/README.md#desktop-and-system-settings)
 
 ## Get the ISO
+
+The published **v5.12 Orbit** image still uses the [Orbit desktop](docs/v5.12.md). These download links and checksums are for that release.
 
 Save all three parts and both checksum files in one empty folder. The joined image is 2.28 GiB. Allow 5 GiB of free space while joining it.
 
@@ -41,7 +49,7 @@ With QEMU installed, run this from the repository root for a temporary session.
 
 Closing QEMU discards the temporary disk. See the [VM guide](installer/README.md#install-and-boot-i3-in-qemu) to keep an installation or use VirtualBox.
 
-**Installing ZackOS erases every partition on the selected disk.** Back up your files and check the model, capacity and device path on the [review screen](docs/images/review.png) before you confirm.
+**Installing ZackOS erases every partition on the selected disk.** Back up your files and check the model, capacity and device path on the [review screen](docs/images/classic/review.png) before you confirm.
 
 ## Source tree
 
