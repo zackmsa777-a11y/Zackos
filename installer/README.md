@@ -44,8 +44,9 @@ separately even if you use persistence.
 
 1. Select **Install ZackOS**, then choose the disk and **C library**.
    Choose **i3 desktop**, **[OxWM (X11)](#using-oxwm)**, **KDE Plasma** or **Console only**.
-   [musl](#musl-desktops) installs all four offline with BusyBox init. Switching
-   between libraries keeps your desktop and changes Plasma to the supported session.
+   [musl](#musl-desktops) installs all four offline. Under **Init system**, keep
+   **BusyBox** or select **runit** for service supervision. Switching libraries
+   keeps your desktop and remembers each library's init selection.
    GNU glibc uses runit or SysVinit. Plasma X11 and the GNU console with
    runit need internet access.
 2. Enter a computer name, username and passwords for your account and root.
@@ -77,7 +78,8 @@ boots a text session without mounting that volume.
 Choose **Text installer** in GRUB and sign in as `root` with the live
 password `zackos`. Run `zackinstall`.
 
-Choose `musl` or `2` at **C library** to go directly to **Desktop**.
+Choose `musl` or `2` at **C library**. At **Init system**, press Enter for
+BusyBox or enter `2` for runit. Next choose **Desktop**.
 For GNU glibc, press Enter to keep the defaults for Nix, runit and GRUB.
 The desktop numbers are the same for both libraries. Enter `1` for a console,
 `2` for i3 (the default), `3` for Plasma or `4` for OxWM.
@@ -91,7 +93,7 @@ installing i3 or OxWM, start setup with `zackinstall --no-reboot`.
 
 ### musl desktops
 
-![Desktop selection with musl and BusyBox init](../docs/images/classic/musl-setup.png)
+![KDE Plasma Wayland, runit and musl selected in the installer](../docs/images/classic/musl-setup.png)
 
 Choose **musl** and leave the desktop set to **i3** for the Classic panel,
 Applications menu, Kitty, Firefox ESR and Thunar. OxWM uses the same apps
@@ -105,6 +107,14 @@ installation to see the musl loader. Allow at least 3 GiB for a tiling
 desktop or 5 GiB for Plasma, plus the EFI partition and room for your files.
 The desktop packages come from a pinned Alpine Linux snapshot. This
 experimental build has no Nix, apk or automatic package updates.
+
+### Check the init system
+
+After booting from disk, run `cat /proc/1/comm` and `readlink /proc/1/exe`.
+With runit selected, the executable is `/usr/local/bin/runit`. Run
+`sv status /etc/service/*` as root to check the services. All profiles run
+ACPI and console logins. Desktop installs also supervise the power service
+and LightDM or SDDM. BusyBox still provides the shell tools on both profiles.
 
 ### musl console
 

@@ -26,10 +26,13 @@ fetch() {
 
 musl="musl-1.2.6"
 busybox="busybox-1.38.0"
+runit="runit-2.3.1"
 fetch "$musl.tar.gz" d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a \
     https://distfiles.alpinelinux.org/distfiles/edge
 fetch "$busybox.tar.bz2" 34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2 \
     https://busybox.net/downloads
+fetch "$runit.tar.gz" 634f23c8c4d1d440043be0fe928ddf904626289e97bfe7c5826e93aaf2cc6fe9 \
+    https://smarden.org/runit
 [[ $out != --fetch ]] || exit 0
 mkdir -p "$out/source"
 out=$(realpath "$out")
@@ -38,6 +41,7 @@ export SOURCE_DATE_EPOCH=1778630400 TZ=UTC
 cd "$work"
 tar -xf "$cache/$musl.tar.gz"
 tar -xf "$cache/$busybox.tar.bz2"
+tar -xf "$cache/$runit.tar.gz"
 cd "$musl"
 ./configure --prefix="$work/toolchain" --syslibdir=/lib --enable-wrapper=gcc
 make -j"$jobs"
@@ -49,6 +53,18 @@ asm=/usr/include/$(gcc -dumpmachine)/asm
 ln -s /usr/include/linux /usr/include/asm-generic "$asm" "$work/toolchain/include/"
 install -m755 lib/libc.so "$out/libc.so"
 install -m644 COPYRIGHT "$out/COPYRIGHT.musl"
+
+cd "$work/admin/$runit/src"
+# The build runs its own probes. Static tools also work on the bare console.
+printf '%s -O2 -Wall -std=gnu11\n' "$work/toolchain/bin/musl-gcc" > conf-cc
+printf '%s -static -s\n' "$work/toolchain/bin/musl-gcc" > conf-ld
+make -j1
+mkdir -p "$out/runit/bin"
+install -m755 runit runit-init runsv runsvdir sv svlogd chpst "$out/runit/bin/"
+install -m644 ../package/COPYING "$out/runit/LICENSE"
+install -m644 "$here"/runit/* "$out/runit/"
+install -m644 "$cache/$runit.tar.gz" "$out/source/"
+cp -R "$here/runit" "$out/source/"
 
 cd "$work/$busybox"
 make defconfig >/dev/null
@@ -77,4 +93,4 @@ cd "$out"
 ./libc.so ./busybox --list > applets
 for app in init sh login getty mount udhcpc ip killall5; do grep -qx "$app" applets; done
 sha256sum busybox libc.so applets COPYRIGHT.musl LICENSE.busybox > SHA256SUMS
-find root -type f -exec sha256sum {} + | sort >> SHA256SUMS
+find root runit -type f -exec sha256sum {} + | sort >> SHA256SUMS

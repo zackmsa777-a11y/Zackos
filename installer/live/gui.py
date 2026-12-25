@@ -15,10 +15,9 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import accounts
-from providers.profile import DESKTOPS, LIBCS, PLASMA, desktops_for
+from providers.profile import DEFAULT_INITS, DESKTOPS, INITS, LIBCS, PLASMA, desktops_for
 
 STEPS = ("Welcome", "Destination", "Account", "Review")
-INITS = {"runit": "runit", "sysvinit": "SysVinit"}
 
 
 def window_size(monitor):
@@ -231,7 +230,8 @@ class Wizard(Gtk.ApplicationWindow):
         box.pack_start(area, True, True, 0)
         opts = Gtk.Box(spacing=12, homogeneous=True)
         self.desktop = choices(DESKTOPS, "i3")
-        self.init = choices(INITS, "runit")
+        self.init_choices = DEFAULT_INITS.copy()
+        self.init = choices(INITS["glibc"], self.init_choices["glibc"])
         self.libc = choices(LIBCS, "glibc")
         for text, field in (("Desktop", self.desktop), ("Init system", self.init), ("C library", self.libc)):
             field.get_accessible().set_name(text)
@@ -255,14 +255,10 @@ class Wizard(Gtk.ApplicationWindow):
         for key, label in desktops_for(libc).items():
             self.desktop.append(key, label)
         self.desktop.set_active_id(PLASMA[libc] if desktop in PLASMA.values() else desktop)
-        if libc == "musl":
-            self.glibc_init = self.init.get_active_id()
-            self.init.append("busybox", "BusyBox")
-            self.init.set_active_id("busybox")
-        else:
-            self.init.set_active_id(self.glibc_init)
-            self.init.remove(len(INITS))
-        self.init.set_sensitive(libc != "musl")
+        self.init.remove_all()
+        for key, label in INITS[libc].items():
+            self.init.append(key, label)
+        self.init.set_active_id(self.init_choices[libc])
         self.source_changed()
 
     def account_help(self):
@@ -272,11 +268,13 @@ class Wizard(Gtk.ApplicationWindow):
             return "Use your login password for sudo. The root account has a separate password."
         return "Use your login password for sudo and the root password for su."
 
-    def source_changed(self, *_):
+    def source_changed(self, field=None):
+        if field is self.init and self.init.get_active_id() is not None:
+            self.init_choices[self.libc.get_active_id()] = self.init.get_active_id()
         if hasattr(self, "account_hint"):
             self.account_hint.set_text(self.account_help())
         if self.libc.get_active_id() == "musl":
-            self.source_hint.set_text("Installed from the ISO with BusyBox init. No internet connection needed.")
+            self.source_hint.set_text("Installed from the ISO. No internet connection needed.")
             return
         desktop = self.desktop.get_active_id()
         online = desktop == "plasma-x11" or (desktop == "none" and self.init.get_active_id() == "runit")

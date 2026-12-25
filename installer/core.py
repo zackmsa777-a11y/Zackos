@@ -1045,7 +1045,7 @@ def install_musl_desktop(choice, username):
         configure_lightdm(f"zackos-{choice}", native=True)
         write_xinitrc(choice)
         write_tiling_config(choice, native=True)
-    musl_desktop.enable(target, choice, username)
+    return musl_desktop.enable(target, choice, username)
 
 
 def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
@@ -1092,7 +1092,7 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
                 size = musl_desktop.minimum_mib(profile.desktop)
                 if destination["bytes"] < (size + (ESP_MIB if efi else 0)) * 1024**2:
                     raise InstallError(f"Choose a disk with at least {size} MiB for musl plus space for the EFI partition.")
-                console = musl.prepare(base_source(), username, root_password, user_password)
+                console = musl.prepare(base_source(), username, root_password, user_password, profile.init)
                 if profile.desktop != "none":
                     report(0, "Checking the musl desktop on the installation media")
                     musl_desktop.verify(profile.desktop, username)
@@ -1119,14 +1119,16 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
             write_fstab(part, esp=esp)
             write_profile(profile)
             set_hostname(hostname)
-            if console and profile.desktop != "none":
-                report(2, "Copying musl desktop packages from the installation media")
-                install_musl_desktop(profile.desktop, username)
-                report(3, "Indexing fonts, applications and devices")
-                if chroot_run("/usr/local/sbin/cache-desktop").returncode:
-                    raise InstallError("Could not prepare the musl desktop caches. Check the install log.")
-            elif console:
-                report(3, "Setting up the musl console")
+            if console:
+                manager = None
+                if profile.desktop != "none":
+                    report(2, "Copying musl desktop packages from the installation media")
+                    manager = install_musl_desktop(profile.desktop, username)
+                    report(3, "Indexing fonts, applications and devices")
+                    if chroot_run("/usr/local/sbin/cache-desktop").returncode:
+                        raise InstallError("Could not prepare the musl desktop caches. Check the install log.")
+                report(3, f"Setting up {profile.init} services")
+                musl.install_init(Path(TARGET), profile.init, manager)
             else:
                 set_root_password(root_password)
                 if offline_profile:

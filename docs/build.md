@@ -13,7 +13,7 @@ xvfb-run -a -s '-screen 0 800x600x24' /usr/bin/python3 -m unittest discover -v -
 
 ## Refresh the installer and desktop
 
-Download the [original v5.11 ISO parts](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.11-system-tools) with their two checksum files. Join and verify them using the [same commands as v5.12](../README.md#get-the-iso) in a separate, empty directory. The refresh script accepts only the v5.11 image with SHA-256 `28c57229d7ef9fa854c5b233a4ff74d467b2a805e46b4c05f6ef8e8d38a0295e`.
+Download the [original v5.11 ISO parts](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.11-system-tools) with their two checksum files. Join and verify them using the [same commands as v5.12](https://github.com/zackmsa777-a11y/Zackos/blob/v5.12-orbit/README.md#get-the-iso) in a separate, empty directory. The refresh script accepts only the v5.11 image with SHA-256 `28c57229d7ef9fa854c5b233a4ff74d467b2a805e46b4c05f6ef8e8d38a0295e`.
 
 Copy that image into `installer/` as `ZackOS-i3.iso` or pass its absolute path to the script below.
 The refresh runs as an ordinary user. On Debian and Ubuntu, install the build tools first.
@@ -42,8 +42,8 @@ ZACKOS_OFFLINE=1 ZACKOS_KERNEL_BUNDLE="$PWD/zackos-kernel.tar.gz" \
 Use `JOBS` to limit parallel compilation. The kernel and musl packagers
 check source hashes on every build. Use `ZACKOS_KERNEL_CACHE` and
 `ZACKOS_MUSL_CACHE` to override their cache directories.
-The [musl packager](../installer/musl/package.sh) builds musl 1.2.6 and
-BusyBox 1.38.0 in a temporary directory. The live image includes their
+The [musl packager](../installer/musl/package.sh) builds musl 1.2.6, BusyBox
+1.38.0 and runit 2.3.1 in a temporary directory. The live image includes their
 sources and build recipe under `/usr/local/lib/zackos-installer/musl/source/`.
 
 The [desktop builder](../installer/musl/build-desktop.py) needs Python 3.12
@@ -155,13 +155,14 @@ python3 test-vm-install.py ZackOS-dev.iso qemu vmware bios --accel tcg \
 python3 test-vm-install.py ZackOS-dev.iso qemu vmware bios --accel tcg --offline \
     --libc musl --desktop oxwm --output musl-oxwm
 python3 test-vm-install.py ZackOS-dev.iso qemu virtio uefi --accel tcg --offline \
-    --libc musl --desktop plasma-wayland --output musl-plasma
+    --libc musl --init runit --desktop plasma-wayland --output musl-plasma
 ```
 
 The musl test uses the installed serial console. It verifies both accounts,
 the musl loader, kernel checksum, reboot, a saved home file and poweroff.
 It checks DHCP when the guest has a network adapter. The musl test defaults
-to the small console. Pass `--desktop i3`, `--desktop oxwm` or
+to the small console with BusyBox init. Pass `--init runit` to check PID 1
+and supervised services before and after reboot. Use `--desktop i3`, `--desktop oxwm` or
 `--desktop plasma-wayland` to sign in through the graphical greeter.
 
 To check the Plasma X11 profile, give the guest internet access to

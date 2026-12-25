@@ -7,6 +7,9 @@ import json
 TILING_DESKTOPS = ("i3", "oxwm")
 DESKTOPS = {"i3": "i3 desktop", "oxwm": "OxWM (X11)", "none": "Console only", "plasma-x11": "KDE Plasma X11"}
 LIBCS = {"glibc": "GNU glibc", "musl": "musl"}
+INITS = {"glibc": {"runit": "runit", "sysvinit": "SysVinit"},
+         "musl": {"busybox": "BusyBox", "runit": "runit"}}
+DEFAULT_INITS = {"glibc": "runit", "musl": "busybox"}
 PLASMA = {"glibc": "plasma-x11", "musl": "plasma-wayland"}
 
 
@@ -49,8 +52,8 @@ class InstallerProfile:
             if value not in choices:
                 errors.append(f"{field}={value!r} is not one of: {', '.join(choices)}")
         if self.libc == "musl":
-            if self.desktop not in desktops_for("musl") or self.package_manager != "none" or self.init != "busybox":
-                errors.append("musl requires BusyBox init, no Nix and a bundled desktop or console.")
+            if self.desktop not in desktops_for("musl") or self.package_manager != "none" or self.init not in INITS["musl"]:
+                errors.append("musl requires BusyBox init or runit, no Nix and a bundled desktop or console.")
         elif self.desktop == "plasma-wayland":
             errors.append("Choose Plasma X11 for GNU glibc.")
         elif self.package_manager == "none" or self.init == "busybox":

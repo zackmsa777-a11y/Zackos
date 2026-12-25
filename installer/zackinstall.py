@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, "/usr/local/lib/zackos-installer")
 import accounts
 import core
-from providers.profile import DESKTOPS, MUSL_CONSOLE, PLASMA, TILING_DESKTOPS, InstallerProfile
+from providers.profile import DEFAULT_INITS, DESKTOPS, INITS, MUSL_CONSOLE, PLASMA, TILING_DESKTOPS, InstallerProfile
 from providers.registry import PROVIDERS, validate_profile
 
 PROFILE_FIELDS = ("libc", "package_manager", "init", "bootloader", "desktop")
@@ -31,6 +31,9 @@ def choose(kind, default, libc="glibc"):
     # Number the choices before filtering so hiding one doesn't renumber the rest.
     options = {index: provider for index, provider in enumerate(PROVIDERS[kind], 1)
                if provider.status in ("stable", "experimental")}
+    if kind == "init" and libc == "musl":
+        providers = {p.name: p for p in PROVIDERS[kind]}
+        options = {index: providers[name] for index, name in enumerate(INITS[libc], 1)}
     if kind == "desktop" and libc == "musl":
         index = next(i for i, p in options.items() if p.name == PLASMA["glibc"])
         options[index] = next(p for p in PROVIDERS[kind] if p.name == PLASMA[libc])
@@ -58,31 +61,29 @@ def choose_profile(previous=None):
     print("\n1 of 3   System")
     print("Enter a number or name. Press Enter to keep the value in brackets.")
     print("Use back at menus or the erase prompt. Ctrl+C cancels setup.")
-    values = InstallerProfile(init="runit").to_dict()
-    if previous:
-        if previous.libc == "musl":
-            values.update(libc="musl", desktop=previous.desktop)
-        else:
-            values.update(previous.to_dict())
-    step = len(PROFILE_FIELDS) - 1 if previous else 0
-    while step < len(PROFILE_FIELDS):
-        kind = PROFILE_FIELDS[step]
+    values = (previous or InstallerProfile(init=DEFAULT_INITS["glibc"])).to_dict()
+    inits = DEFAULT_INITS.copy()
+    inits[values["libc"]] = values["init"]
+    kind = "desktop" if previous else "libc"
+    while True:
+        fields = ("libc", "init", "desktop") if values["libc"] == "musl" else PROFILE_FIELDS
         choice = choose(kind, values[kind], values["libc"])
         if choice == "back":
-            step = 0 if values["libc"] == "musl" else max(0, step - 1)
+            kind = fields[max(0, fields.index(kind) - 1)]
+            continue
+        values[kind] = choice
+        if kind == "libc":
+            if values["desktop"] in PLASMA.values():
+                values["desktop"] = PLASMA[choice]
+            values["init"] = inits[choice]
+            values["package_manager"] = MUSL_CONSOLE.package_manager if choice == "musl" else "nix"
+            kind = "init" if choice == "musl" else "package_manager"
+        elif kind == "desktop":
+            return InstallerProfile(**values)
         else:
-            values[kind] = choice
-            if kind == "libc":
-                if values["desktop"] in PLASMA.values():
-                    values["desktop"] = PLASMA[choice]
-                if choice == "musl":
-                    print("All musl sessions install offline with BusyBox init.")
-                    step = PROFILE_FIELDS.index("desktop")
-                    continue
-            if kind == "desktop" and values["libc"] == "musl":
-                return replace(MUSL_CONSOLE, desktop=choice)
-            step += 1
-    return InstallerProfile(**values)
+            if kind == "init":
+                inits[values["libc"]] = choice
+            kind = fields[fields.index(kind) + 1]
 
 
 def prepare_profile(profile):
@@ -170,7 +171,7 @@ def read_accounts(profile):
     else:
         username = ask("Desktop username for the sign-in screen", "zack")
     accounts.check_username(username, core.base_source())
-    if profile == MUSL_CONSOLE:
+    if profile.libc == "musl" and profile.desktop == "none":
         print("For administration, sign in as root on a separate console (Alt+F2).")
     elif profile.libc == "musl":
         print("Use your login password for sudo. The root account has a separate password.")

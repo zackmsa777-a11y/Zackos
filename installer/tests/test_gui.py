@@ -177,7 +177,8 @@ class WizardTests(unittest.TestCase):
         self.w.libc.set_active_id("musl")
         self.assertTrue(self.w.desktop.get_sensitive())
         self.assertEqual(self.w.desktop.get_active_id(), "oxwm")
-        self.assertFalse(self.w.init.get_sensitive())
+        self.assertTrue(self.w.init.get_sensitive())
+        self.assertFalse(self.w.init.set_active_id("sysvinit"))
         self.assertEqual(self.w.init.get_active_id(), "busybox")
         self.assertIn("No internet", self.w.source_hint.get_text())
         self.assertIn("sudo", self.w.account_hint.get_text())
@@ -202,6 +203,24 @@ class WizardTests(unittest.TestCase):
         self.submit()
         self.wait_for(lambda: bool(self.jobs))
         self.assertEqual([self.jobs[0][k] for k in ("libc", "desktop", "init")], ["musl", "none", "busybox"])
+
+    def test_musl_runit_survives_library_switch_and_review(self):
+        self.open_destination()
+        self.w.init.set_active_id("sysvinit")
+        self.w.libc.set_active_id("musl")
+        self.assertTrue(self.w.init.set_active_id("runit"))
+        self.w.desktop.set_active_id("plasma-wayland")
+        self.w.libc.set_active_id("glibc")
+        self.assertEqual(self.w.init.get_active_id(), "sysvinit")
+        self.w.libc.set_active_id("musl")
+        self.assertEqual(self.w.init.get_active_id(), "runit")
+        self.assertIn("No internet", self.w.source_hint.get_text())
+        self.review()
+        summary = [row.get_children()[1].get_text() for row in self.w.summary.get_children()]
+        self.assertIn("KDE Plasma Wayland  ·  runit  ·  musl", summary)
+        self.submit()
+        self.wait_for(lambda: bool(self.jobs))
+        self.assertEqual([self.jobs[0][k] for k in ("libc", "desktop", "init")], ["musl", "plasma-wayland", "runit"])
 
     def test_install_musl_desktop(self):
         self.open_destination()

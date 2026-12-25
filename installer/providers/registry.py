@@ -15,7 +15,7 @@ PROVIDERS = {
     "base": [Provider("base", "lfs", "stable", "Common ZackOS foundation")],
     "libc": [
         Provider("libc", "glibc", "stable", "GNU C Library, desktops and console"),
-        Provider("libc", "musl", "experimental", "Offline desktops and console with BusyBox init"),
+        Provider("libc", "musl", "experimental", "Offline desktops and console with BusyBox init or runit"),
     ],
     "package_manager": [
         Provider("package_manager", "nix", "stable", "Available in the current live build"),
@@ -26,7 +26,7 @@ PROVIDERS = {
     ],
     "init": [
         Provider("init", "sysvinit", "stable", "Current QEMU-verified init"),
-        Provider("init", "runit", "experimental", "Existing experimental provider"),
+        Provider("init", "runit", "experimental", "Service supervision on GNU and musl"),
         Provider("init", "openrc", "scaffold", "OpenRC provider planned"),
         Provider("init", "systemd", "scaffold", "Systemd provider planned"),
         Provider("init", "busybox", "bundled", "Part of the musl system"),

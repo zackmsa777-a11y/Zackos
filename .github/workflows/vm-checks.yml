@@ -59,8 +59,9 @@ jobs:
           - {platform: qemu, video: std, firmware: uefi, init: runit, accel: kvm, shutdown: acpi}
           - {platform: qemu, video: vmware, firmware: bios, init: sysvinit, accel: kvm, shutdown: user}
           - {platform: qemu, video: vmware, firmware: uefi, libc: musl, desktop: none, accel: kvm, shutdown: acpi}
+          - {platform: qemu, video: virtio, firmware: bios, libc: musl, desktop: none, init: runit, accel: kvm, shutdown: acpi}
           - {platform: qemu, video: vmware, firmware: bios, libc: musl, desktop: oxwm, accel: kvm, shutdown: user}
-          - {platform: qemu, video: virtio, firmware: uefi, libc: musl, desktop: plasma-wayland, accel: kvm, shutdown: user}
+          - {platform: qemu, video: virtio, firmware: uefi, libc: musl, desktop: plasma-wayland, init: runit, accel: kvm, shutdown: user}
           - {platform: virtualbox, video: vmsvga, firmware: bios, libc: musl, desktop: i3, accel: native, shutdown: acpi}
           - {platform: qemu, video: virtio, firmware: bios, init: runit, accel: tcg, shutdown: acpi}
           - {platform: virtualbox, video: vmsvga, firmware: bios, init: runit, accel: native, shutdown: user}
@@ -118,6 +119,7 @@ jobs:
           args=("$GITHUB_WORKSPACE/installer/test-vm-install.py" ZackOS-i3.iso "$PLATFORM" "$VIDEO" "$FIRMWARE" --shutdown "$SHUTDOWN" --output "$RUNNER_TEMP/screens")
           if [[ $LIBC == musl ]]; then
             args+=(--libc musl --desktop "$DESKTOP")
+            if [[ -n $INIT ]]; then args+=(--init "$INIT"); fi
             if [[ $PLATFORM == qemu && $DESKTOP != none ]]; then args+=(--offline); fi
           else
             args+=(--init "$INIT")

@@ -1,0 +1,4 @@
+#!/bin/sh
+/etc/rcS || exit 100
+# runit-init leaves the reboot flag on disk until the next boot.
+/bin/rm -f /etc/runit/stopit /etc/runit/reboot

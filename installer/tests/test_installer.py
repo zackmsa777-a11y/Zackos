@@ -133,7 +133,7 @@ class TextInstallerTests(unittest.TestCase):
 
     def test_musl_console_skips_nix_and_can_go_back_to_glibc(self):
         for name in ("2", "musl"):
-            self.console([name, "none", "1", "y", "pc", "tester"], self.passwords)
+            self.console([name, "", "none", "1", "y", "pc", "tester"], self.passwords)
             self.assertEqual(self.install.call_args.kwargs["profile"], zackinstall.MUSL_CONSOLE)
             self.install.reset_mock()
         self.cache.assert_not_called()
@@ -144,9 +144,18 @@ class TextInstallerTests(unittest.TestCase):
 
     def test_musl_desktops_install_offline(self):
         for choice, expected in (("", "i3"), ("3", "plasma-wayland"), ("oxwm", "oxwm")):
-            self.console(["musl", choice, "1", "y", "pc", "tester"], self.passwords)
+            self.console(["musl", "1", choice, "1", "y", "pc", "tester"], self.passwords)
             self.assertEqual(self.install.call_args.kwargs["profile"],
                              zackinstall.replace(zackinstall.MUSL_CONSOLE, desktop=expected))
+            self.install.reset_mock()
+        self.cache.assert_not_called()
+
+    def test_musl_runit_by_number_name_and_back(self):
+        for options, desktop in ((["2", "1"], "none"), (["runit", "3"], "plasma-wayland"),
+                                 (["busybox", "back", "runit", "4"], "oxwm")):
+            self.console(["musl", *options, "1", "y", "pc", "tester"], self.passwords)
+            profile = self.install.call_args.kwargs["profile"]
+            self.assertEqual(profile, zackinstall.replace(zackinstall.MUSL_CONSOLE, desktop=desktop, init="runit"))
             self.install.reset_mock()
         self.cache.assert_not_called()
 

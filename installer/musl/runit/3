@@ -1,0 +1,10 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin
+# The root device name can change when a VM moves from VirtIO to SATA.
+devnum=$(awk '$5 == "/" {print $3; exit}' /proc/self/mountinfo)
+rootdev=$(readlink -f "/sys/dev/block/$devnum")
+killall5 -15
+sleep 1
+killall5 -9
+sync
+mount -o remount,ro "/dev/${rootdev##*/}" /

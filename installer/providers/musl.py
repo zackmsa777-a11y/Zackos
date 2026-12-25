@@ -1,4 +1,4 @@
-"""Offline BusyBox console. The live image supplies GRUB and the kernel."""
+"""Offline musl base with BusyBox tools and a choice of init."""
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -8,6 +8,8 @@ import subprocess
 import time
 
 PAYLOAD = Path(__file__).resolve().parents[1] / "musl"
+RUNIT_TOOLS = ("runit", "runit-init", "runsv", "runsvdir", "sv", "svlogd", "chpst")
+RUNIT_STAGES = ("1", "2", "3", "ctrlaltdel")
 REQUIRED = {"sh", "init", "mount", "getty", "login", "poweroff", "reboot", "udhcpc", "ip", "killall5",
             "acpid", "awk", "cat", "readlink", "mkdir", "hostname", "ifconfig", "syslogd", "klogd", "sleep", "sync"}
 
@@ -69,11 +71,64 @@ class Console:
         shadow.write_text(self.shadow)
 
 
-def prepare(base, username, root_password, user_password):
+def install_init(root, init, manager=None):
+    table = root / "etc/inittab"
+    if init == "busybox":
+        if manager:
+            with table.open("a") as f:
+                f.write("::respawn:/usr/local/bin/zackos-power --serve busybox\n")
+                f.write(f"::once:/usr/bin/{manager}\n")
+        return
+    if init != "runit":
+        raise ValueError("Choose BusyBox or runit for musl.")
+
+    source = PAYLOAD / "runit"
+    tools = root / "usr/local/bin"
+    tools.mkdir(parents=True, exist_ok=True)
+    stages = root / "etc/runit"
+    stages.mkdir()
+    for name in RUNIT_TOOLS:
+        shutil.copyfile(source / "bin" / name, tools / name)
+        (tools / name).chmod(0o755)
+    shutil.copyfile(source / "power", tools / "runit-power")
+    (tools / "runit-power").chmod(0o755)
+    for stage in RUNIT_STAGES:
+        shutil.copyfile(source / stage, stages / stage)
+        (stages / stage).chmod(0o755)
+    shutil.copyfile(source / "LICENSE", root / "usr/share/doc/zackos-musl/LICENSE.runit")
+
+    # On the console /sbin is /bin. On desktops the applet links point back to /bin.
+    table.unlink()
+    for name in ("init", "reboot", "poweroff", "halt"):
+        alias = root / "bin" / name
+        alias.unlink()
+        alias.symlink_to("../usr/local/bin/runit-init" if name == "init" else "../usr/local/bin/runit-power")
+    # When run as PID 1, upstream runit-init execs this exact path.
+    (root / "sbin/runit").symlink_to("../usr/local/bin/runit")
+    (root / "service").symlink_to("etc/service")
+    services = {"acpid": "/sbin/acpid -f", "tty1": "/sbin/getty -L 38400 tty1 linux",
+                "tty2": "/sbin/getty -L 38400 tty2 linux", "ttyS0": "/sbin/getty -L 115200 ttyS0 vt100"}
+    if manager:
+        services["power"] = "/usr/local/bin/zackos-power --serve runit"
+        services[manager] = f"/usr/bin/{manager} >>/var/log/{manager}.log 2>&1"
+    for name, command in services.items():
+        service = root / "etc/service" / name
+        service.mkdir(parents=True)
+        (service / "run").write_text(f"#!/bin/sh\nexec {command}\n")
+        (service / "run").chmod(0o755)
+
+
+def prepare(base, username, root_password, user_password, init="busybox"):
     """Check the media and prepare both accounts before touching the disk."""
     try:
         subprocess.run(["sha256sum", "-c", "--quiet", "SHA256SUMS"], cwd=PAYLOAD,
                        capture_output=True, check=True, timeout=30)
+        if init == "runit":
+            required = {"runit/bin/" + name for name in RUNIT_TOOLS}
+            required.update("runit/" + name for name in (*RUNIT_STAGES, "power", "LICENSE"))
+            checked = {line.split(maxsplit=1)[1] for line in (PAYLOAD / "SHA256SUMS").read_text().splitlines()}
+            if not required.issubset(checked):
+                raise ValueError("The musl runit files are missing. Check the installation media.")
         for name in ("busybox", "libc.so", "root/etc/rcS", "root/etc/acpi/PWRF/00000080",
                      "root/usr/share/udhcpc/default.script"):
             if not os.access(PAYLOAD / name, os.X_OK):

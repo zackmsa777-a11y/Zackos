@@ -1,6 +1,6 @@
 # ZackOS Classic
 
-Classic boots into i3. [Build the current ISO](build.md#refresh-the-installer-and-desktop) for Linux 6.18.71 LTS and a choice of GNU glibc or [musl](../installer/README.md#musl-desktops). Both support i3, [OxWM](#install-oxwm), KDE Plasma and a console.
+Classic boots into i3. [Download the prerelease](../README.md#get-the-iso) or [build the current ISO](build.md#refresh-the-installer-and-desktop) for Linux 6.18.71 LTS and a choice of GNU glibc or [musl](../installer/README.md#musl-desktops). Both support i3, [OxWM](#install-oxwm), KDE Plasma and a console.
 
 The [upstream fix for CVE-2026-99999](https://www.cve.org/CVERecord?id=CVE-2026-99999) is included from 6.18.57 in the 6.18 series. Run `uname -r` in the guest to check its running kernel. Booting a new ISO leaves an existing installation unchanged.
 
@@ -10,7 +10,7 @@ The [upstream fix for CVE-2026-99999](https://www.cve.org/CVERecord?id=CVE-2026-
 
 On the ZackOS website, open **Download → ZackOS Classic** for the 5.1 MiB patch kit and its checksum. The kit creates a new bootable ISO and leaves your original image and installed system alone. You can also [build Classic from source](build.md#refresh-the-installer-and-desktop).
 
-On Linux, install `unzip` and `xdelta3`. Put the kit and its checksum beside the [joined and verified 5.12 Orbit image](../README.md#get-the-iso). Allow an extra 2.5 GB for the output. Run these commands from that folder.
+On Linux, install `unzip` and `xdelta3`. Put the kit and its checksum beside the [joined and verified 5.12 Orbit image](https://github.com/zackmsa777-a11y/Zackos/blob/v5.12-orbit/README.md#get-the-iso). Allow an extra 2.5 GB for the output. Run these commands from that folder.
 
 ```sh
 sha256sum -c ZackOS-Classic-OxWM-patch.zip.sha256 &&
@@ -53,7 +53,7 @@ Open **Applications → Install ZackOS**. The [640×480 layout](images/classic/c
 
 ## Install OxWM
 
-Select **Desktop → OxWM (X11)** on the disk page. In the text installer, enter `4` or `oxwm` at the desktop prompt. GNU offers SysVinit or runit. The musl build uses BusyBox init. The live ISO still starts i3.
+Select **Desktop → OxWM (X11)** on the disk page. In the text installer, enter `4` or `oxwm` at the desktop prompt. GNU offers SysVinit or runit. On musl, choose BusyBox or runit. The live ISO still starts i3.
 
 ![OxWM chosen in the Classic installer on a 640×480 display](images/classic/oxwm-setup.png)
 

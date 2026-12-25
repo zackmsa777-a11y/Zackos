@@ -74,6 +74,58 @@ class ConsoleTests(unittest.TestCase):
                     chown.assert_not_called()
                     self.assertFalse(list((root / "home").iterdir()))
 
+    def test_runit_rejects_old_media_before_partitioning(self):
+        digest = hashlib.sha256(b"busybox").hexdigest()
+        (self.media / "SHA256SUMS").write_text(f"{digest}  busybox\n")
+        with self.assertRaisesRegex(ValueError, "runit files are missing"):
+            musl.prepare(self.root, None, "secret", None, "runit")
+
+    def base_system(self, root, manager):
+        applets = ("init", "sh", "reboot", "poweroff", "halt")
+        musl.Console(self.image, self.modules, applets, None, "hash").install(root)
+        if manager:
+            # The desktop gives /sbin its own directory when it unpacks Xorg.
+            (root / "sbin").unlink()
+            (root / "sbin").mkdir()
+            for name in applets:
+                (root / "sbin" / name).symlink_to("../bin/" + name)
+
+    def test_runit_wires_the_selected_greeter_and_power_commands(self):
+        source = self.media / "runit"
+        shutil.copytree(Path(__file__).resolve().parents[1] / "musl/runit", source)
+        (source / "LICENSE").write_text("license")
+        (source / "bin").mkdir()
+        for tool in musl.RUNIT_TOOLS:
+            (source / "bin" / tool).write_text(tool)
+        for manager in (None, "sddm", "lightdm"):
+            with self.subTest(manager=manager):
+                root = self.root / (manager or "console")
+                self.base_system(root, manager)
+                musl.install_init(root, "runit", manager)
+                self.assertEqual((root / "sbin/init").read_text(), "runit-init")
+                self.assertEqual((root / "sbin/runit").read_text(), "runit")
+                self.assertFalse((root / "etc/inittab").exists())
+                self.assertEqual((root / "bin/sh").read_text(), "busybox")
+                for command in ("poweroff", "halt", "reboot"):
+                    self.assertTrue((root / "sbin" / command).samefile(root / "usr/local/bin/runit-power"))
+                services = {"tty1", "tty2", "ttyS0", "acpid"}
+                if manager:
+                    services.update((manager, "power"))
+                    self.assertIn("--serve runit", (root / "service/power/run").read_text())
+                self.assertEqual({p.name for p in (root / "service").iterdir()}, services)
+                for script in [*(root / "etc/runit").iterdir(), *(root / "service").glob("*/run"),
+                               *(root / "usr/local/bin").iterdir()]:
+                    self.assertEqual(script.stat().st_mode & 0o777, 0o755, script)
+
+    def test_busybox_starts_the_desktop_from_inittab(self):
+        self.base_system(self.root, "sddm")
+        musl.install_init(self.root, "busybox", "sddm")
+        self.assertEqual((self.root / "sbin/init").read_text(), "busybox")
+        table = (self.root / "etc/inittab").read_text()
+        self.assertIn("::once:/usr/bin/sddm", table)
+        self.assertIn("--serve busybox", table)
+        self.assertFalse((self.root / "etc/runit").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

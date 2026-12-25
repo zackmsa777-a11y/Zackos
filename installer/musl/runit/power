@@ -1,0 +1,7 @@
+#!/bin/sh
+# BusyBox's reboot applet signals BusyBox init. runit uses a different protocol.
+case "${0##*/}" in
+    reboot) exec /usr/local/bin/runit-init 6 ;;
+    halt|poweroff) exec /usr/local/bin/runit-init 0 ;;
+    *) exit 1 ;;
+esac

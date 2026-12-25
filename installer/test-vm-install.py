@@ -543,6 +543,19 @@ def check_musl_desktop(vm, disk, opt, password):
     print("Verified native musl desktop and user login", opt.desktop, flush=True)
 
 
+def check_musl_init(disk, opt):
+    executable = "/usr/local/bin/runit" if opt.init == "runit" else "/bin/busybox"
+    disk.run(f'test "$(readlink /proc/1/exe)" = {executable}; '
+             f'grep -Fx \'init = "{opt.init}"\' /etc/zackos/profile.toml')
+    if opt.init == "runit":
+        services = ["acpid", "tty1", "tty2", "ttyS0"]
+        if opt.desktop != "none":
+            services.extend(["power", "sddm" if opt.desktop == "plasma-wayland" else "lightdm"])
+        for service in services:
+            disk.wait(f"sv status {service} | grep -q '^run:'")
+    print("Verified PID 1 and installed init", opt.init, flush=True)
+
+
 def check_musl(vm, opt, root_pass, user_pass, kernel, firmware, tcg):
     graphical = opt.desktop != "none"
     disk = (MuslSerial(vm.serial, root_pass, "root", tcg=tcg) if graphical else
@@ -558,7 +571,8 @@ def check_musl(vm, opt, root_pass, user_pass, kernel, firmware, tcg):
         disk.send("exit")
         disk.login(root_pass, "root")
     disk.run(firmware)
-    print(disk.run('test "$(id -u)" = 0; test "$(readlink /proc/1/exe)" = /bin/busybox; '
+    check_musl_init(disk, opt)
+    print(disk.run('test "$(id -u)" = 0; '
                    'test ! -e /lib64/ld-linux-x86-64.so.2; test -s /usr/lib/modules/$(uname -r)/modules.dep; '
                    'grep -Fx \'libc = "musl"\' /etc/zackos/profile.toml; uname -r; ldd /bin/sh | grep ld-musl'), flush=True)
     # Console messages can interrupt even a single line of sha256sum output.
@@ -572,9 +586,13 @@ def check_musl(vm, opt, root_pass, user_pass, kernel, firmware, tcg):
     disk.until(b"Linux version ", 360 if tcg else 180)
     disk.login(root_pass, "root")
     assert disk.run("cat /proc/sys/kernel/random/boot_id") != boot_id
+    check_musl_init(disk, opt)
     disk.run("test -f /home/tester/check; test -w /etc; pidof acpid")
     if opt.shutdown == "acpi":
         vm.acpi()
+    elif graphical:
+        disk.wait("test -S /run/zackos-power/control")
+        disk.send("sudo -u tester /usr/local/bin/zackos-power poweroff")
     else:
         disk.send("poweroff")
     vm.off()
@@ -712,7 +730,7 @@ def main():
     parser.add_argument("firmware", choices=("bios", "uefi"))
     parser.add_argument("--libc", choices=("glibc", "musl"), default="glibc")
     parser.add_argument("--desktop", choices=("i3", "oxwm", "plasma-wayland", "none"))
-    parser.add_argument("--init", choices=("runit", "sysvinit"))
+    parser.add_argument("--init", choices=("runit", "sysvinit", "busybox"))
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
     parser.add_argument("--offline", action="store_true",
                         help="Remove the QEMU network adapter for installation, first boot and reboot")
@@ -723,10 +741,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     opt = parser.parse_args()
     if opt.libc == "musl":
-        if opt.init:
-            parser.error("--libc musl uses BusyBox init. Omit --init.")
-        opt.desktop, opt.init = opt.desktop or "none", "busybox"
+        if opt.init == "sysvinit":
+            parser.error("--libc musl supports --init busybox or runit.")
+        opt.desktop, opt.init = opt.desktop or "none", opt.init or "busybox"
     else:
+        if opt.init == "busybox":
+            parser.error("--init busybox requires --libc musl.")
         if opt.desktop in ("none", "plasma-wayland"):
             parser.error("This desktop test requires --libc musl.")
         opt.desktop, opt.init = opt.desktop or "i3", opt.init or "runit"

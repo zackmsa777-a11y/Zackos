@@ -152,12 +152,10 @@ def enable(root, choice, username):
             pam.write("session required pam_elogind.so\n")
     with (root / "etc/rcS").open("a") as rc:
         rc.write("\n/etc/rc.desktop >/var/log/desktop.log 2>&1\n")
-    with (root / "etc/inittab").open("a") as table:
-        table.write("::respawn:/usr/local/bin/zackos-power --serve busybox\n")
-        table.write(f"::once:/usr/bin/{manager}\n")
     home = root / "home" / username
     shutil.copytree(root / "etc/skel", home, dirs_exist_ok=True)
     home.chmod(0o700)
     os.chown(home, 1000, 1000)
     for path in home.rglob("*"):
         os.chown(path, 1000, 1000, follow_symlinks=False)
+    return manager
