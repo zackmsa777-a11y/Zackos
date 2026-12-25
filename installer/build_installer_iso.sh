@@ -6,7 +6,7 @@ INSTALLER_SRC=$(cd "$(dirname "$0")" && pwd)
 echo "=== [1/9] apt/tooling ==="
 sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true
 apt-get update -qq
-apt-get install -y -qq procps qemu-system-x86 squashfs-tools squashfs-tools-ng xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools e2fsprogs cpio git curl bison flex bc libelf-dev libssl-dev gcc pkg-config libdrm-dev libpng-dev zlib1g-dev libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils libcrypt-dev libpsl-dev libidn2-dev libunistring-dev libnghttp2-dev
+apt-get install -y -qq procps qemu-system-x86 squashfs-tools squashfs-tools-ng xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools e2fsprogs cpio git curl bison flex bc libelf-dev libssl-dev build-essential pkg-config libdrm-dev libpng-dev zlib1g-dev libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils libcrypt-dev libpsl-dev libidn2-dev libunistring-dev libnghttp2-dev linux-libc-dev bzip2 file kmod
 
 mkdir -p "$WORK"
 cd "$WORK"
@@ -114,9 +114,9 @@ fi
 rm -rf rootfs/usr/lib/modules
 rm -f rootfs/boot/{vmlinuz-*,config-*,System.map-*}
 tar --no-same-owner -xzf "$kernel" -C rootfs
-kernels=(rootfs/boot/vmlinuz-*)
-[[ ${#kernels[@]} == 1 && -s ${kernels[0]} ]] || exit 1
-cp "${kernels[0]}" iso_layout/boot/vmlinuz
+version=$("$INSTALLER_SRC/boot/check-kernel.sh" rootfs)
+image=boot/vmlinuz-$version-lfs-12.4
+cp "rootfs/$image" iso_layout/boot/vmlinuz
 "$INSTALLER_SRC/boot/build-support.sh" "$WORK/rootfs"
 rm -f rootfs/{build.log,build_ch8.log,ch5_output.log,ch6_output.log,ch8_output.log,cmake_build.log}
 
@@ -138,7 +138,7 @@ echo "squash size: $(du -sh squash_installer.img | cut -f1)"
 rm -rf iso_final
 mkdir -p iso_final/boot/grub
 cp iso_layout/boot/{vmlinuz,initramfs.img} iso_final/boot/
-unsquashfs -cat squash_installer.img "boot/$(basename "${kernels[0]}")" | cmp - iso_final/boot/vmlinuz
+unsquashfs -cat squash_installer.img "$image" | cmp - iso_final/boot/vmlinuz
 cp squash_installer.img iso_final/squash.img
 cp "$INSTALLER_SRC/branding/splash.cfg" iso_final/boot/grub/
 cp -R "$INSTALLER_SRC/branding/grub" iso_final/boot/grub/zackos

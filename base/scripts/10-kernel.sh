@@ -22,17 +22,15 @@ run_step () {
   fi
 }
 
-config=config-6.16.1-lfs-12.4-bochs-drm.config
-# In a prepared build tree the config is already inside the chroot.
-source_config="$(cd "$(dirname "$0")/../.." && pwd)/system/kernel/$config"
-staged="$LFS/patches/kernel-configs/$config"
-if [[ -f "$source_config" && ! "$source_config" -ef "$staged" ]]; then
-  install -Dm644 "$source_config" "$staged" || exit 1
-elif [[ ! -f "$staged" ]]; then
-  echo "Stage system/kernel/$config at $staged before building." >&2
-  exit 1
+source_dir="$(cd "$(dirname "$0")/../.." && pwd)/system/kernel"
+staged="$LFS/patches/kernel-configs"
+if [[ -d "$source_dir" && ! "$source_dir" -ef "$staged" ]]; then
+  install -d "$staged" || exit 1
+  install -m644 "$source_dir"/linux.sha256 "$source_dir"/config-*-lfs-12.4-bochs-drm.config "$staged/" || exit 1
 fi
+[[ -f "$staged/linux.sha256" ]] || { echo "Stage system/kernel/ in $staged." >&2; exit 1; }
 run_step "fstab"  /scripts_chroot/fstab.sh
-run_step "kernel" /scripts_chroot/kernel.sh
+read -r _ archive < "$staged/linux.sha256" || exit 1
+run_step "${archive%.tar.xz}" /scripts_chroot/kernel.sh
 
 echo "[$(date +%T)] === CHAPTER 10 COMPLETE ===" | tee -a "$LOG"

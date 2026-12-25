@@ -79,10 +79,9 @@ unsquashfs -no-progress -strict-errors -d "$root" -excludes "${squash[@]}" \
     'boot/vmlinuz-*' 'boot/config-*' 'boot/System.map-*' usr/lib/modules usr/local/lib/zackos-installer
 rm -f "$work/base.img"
 tar --no-same-owner -xzf "$kernel" -C "$root"
-kernels=("$root"/boot/vmlinuz-*)
-[[ ${#kernels[@]} == 1 && -f ${kernels[0]} && -s ${kernels[0]} && ! -L ${kernels[0]} ]] ||
-    fail "The kernel bundle must contain exactly one nonempty boot/vmlinuz-* file."
-cp "${kernels[0]}" "$layout/boot/vmlinuz"
+version=$("$src/boot/check-kernel.sh" "$root")
+image=boot/vmlinuz-$version-lfs-12.4
+cp "$root/$image" "$layout/boot/vmlinuz"
 "$src/boot/build-support.sh" "$root"
 # Older remasters appended installer archives. Start with just the BusyBox one.
 gzip -dc "$work/old-init.gz" > "$work/old-init.cpio"
@@ -96,7 +95,7 @@ install -Dm755 "$work/initrd/zackinstaller/zackinstall" "$root/usr/local/bin/zac
 (cd "$work/initrd" && find . -print0 | cpio --null --quiet -o -H newc --owner=0:0 | gzip -n > "$layout/boot/initramfs.img")
 mksquashfs "$root" "$layout/squash.img" -exit-on-error -noappend -no-progress -comp zstd -Xcompression-level "$level" -b 256K
 # Check both copies of the kernel. The live system boots one and installs the other.
-unsquashfs -cat "$layout/squash.img" "boot/${kernels[0]##*/}" | cmp - "$layout/boot/vmlinuz"
+unsquashfs -cat "$layout/squash.img" "$image" | cmp - "$layout/boot/vmlinuz"
 branding="$work/initrd/zackinstaller/branding"
 cp "$branding/live.cfg" "$layout/boot/grub/grub.cfg"
 cp "$branding/splash.cfg" "$layout/boot/grub/"

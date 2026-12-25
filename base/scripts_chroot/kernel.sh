@@ -1,16 +1,20 @@
 set -e
 mkdir -pv /boot
 cd /sources
-tar xf linux-6.16.1.tar.xz
-cd linux-6.16.1
+config=/patches/kernel-configs
+sha256sum -c "$config/linux.sha256"
+read -r _ archive < "$config/linux.sha256"
+tar xf "$archive"
+cd "${archive%.tar.xz}"
+version=${PWD##*/linux-}
 
 make mrproper
-cp /patches/kernel-configs/config-6.16.1-lfs-12.4-bochs-drm.config .config
+cp "$config/config-$version-lfs-12.4-bochs-drm.config" .config
 
 make olddefconfig
 make
 make modules_install
 
-cp -v arch/x86/boot/bzImage /boot/vmlinuz-6.16.1-lfs-12.4
-cp -v System.map /boot/System.map-6.16.1
-cp -v .config /boot/config-6.16.1-lfs-12.4
+cp -v arch/x86/boot/bzImage "/boot/vmlinuz-$version-lfs-12.4"
+cp -v System.map "/boot/System.map-$version"
+cp -v .config "/boot/config-$version-lfs-12.4"
