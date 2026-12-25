@@ -1,8 +1,12 @@
 # ZackOS Classic
 
-Classic boots into i3 and offers [OxWM](#install-oxwm) during installation. You can [build the ISO](build.md#refresh-the-installer-and-desktop), use the patch below or [switch an existing Orbit i3 account](#switch-an-existing-v512-i3-account).
+Classic boots into i3. [Build the current ISO](build.md#refresh-the-installer-and-desktop) for Linux 6.18.71 LTS and a choice of GNU glibc or the [musl console](../installer/README.md#musl-console). Keep glibc for [OxWM](#install-oxwm) and the other desktop sessions.
+
+The [upstream fix for CVE-2026-99999](https://www.cve.org/CVERecord?id=CVE-2026-99999) is included from 6.18.57 in the 6.18 series. Run `uname -r` in the guest to check its running kernel. Booting a new ISO leaves an existing installation unchanged.
 
 ## Use the Classic patch
+
+**Archived build.** This patch and the [Orbit desktop switch](#switch-an-existing-v512-i3-account) change the desktop only. The patched ISO still runs 6.16.1. Use the current build for the kernel fix.
 
 On the ZackOS website, open **Download → ZackOS Classic** for the 5.1 MiB patch kit and its checksum. The kit creates a new bootable ISO and leaves your original image and installed system alone. You can also [build Classic from source](build.md#refresh-the-installer-and-desktop).
 

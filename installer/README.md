@@ -29,10 +29,12 @@ QEMU uses BIOS, two virtual CPUs, 4 GiB RAM, VirtIO graphics and KVM with a
 TCG fallback. For 3D on Linux with OpenGL, GTK and VirGL, run
 `ZACKOS_QEMU_3D=1 ./qemu-i3.sh zackos.qcow2`.
 
-**VirtualBox** users can choose Linux (64-bit), a 24 GiB SATA disk and
-VMSVGA graphics with 64 MiB video memory. Leave 3D off and attach the ISO.
+**VirtualBox** users can choose Other Linux (64-bit), two CPUs, 4 GiB RAM,
+a new 24 GiB SATA disk and VMSVGA graphics with 128 MiB video memory.
+Skip unattended installation, leave 3D off and attach the Classic ISO.
 Keep the same firmware mode (BIOS or UEFI) after installation. Disable
-Secure Boot because the EFI loader is unsigned.
+Secure Boot because the EFI loader is unsigned. Eject the ISO before booting
+the installed disk. Run `uname -r` in the guest to check for `6.18.71`.
 
 ## Install from the live session
 
@@ -40,10 +42,12 @@ Secure Boot because the EFI loader is unsigned.
 you need first. Setup copies the original read-only image, so save live files
 separately even if you use persistence.
 
-1. Select **Install ZackOS**, then choose a disk, desktop and init system.
-   Choose **i3 desktop** or **[OxWM (X11)](#using-oxwm)** to install offline
-   with either init system. **Console only** works offline with **SysVinit**.
-   Plasma and the console with runit need internet access for Nix packages.
+1. Select **Install ZackOS**, then choose the disk and **C library**.
+   Keep **GNU glibc** for **i3 desktop**, **[OxWM (X11)](#using-oxwm)**, KDE or a GNU console.
+   i3 and OxWM install offline with either init system. The GNU console
+   works offline with SysVinit. Plasma and the GNU console with runit need
+   internet access. Selecting **[musl](#musl-console)** sets **Console only**
+   and **BusyBox** automatically. Switching back restores your previous choices.
 2. Enter a computer name, username and passwords for your account and root.
    Click **Review**.
 3. [Review the disk](../docs/images/classic/review.png). Verify its model, size and path. Tick **Erase all data** for that
@@ -57,7 +61,7 @@ Choose an unused username of up to 32 characters.
 Start with a lowercase letter or underscore. Lowercase letters, numbers,
 underscores and hyphens are accepted. The computer name can contain up to
 64 characters, with up to 63 per dot-separated label. Each password must
-be nonblank and fit in 511 UTF-8 bytes.
+be nonblank and fit in 511 UTF-8 bytes for glibc or 256 for musl.
 
 If no disk appears, attach an unused writable disk and choose **Refresh**.
 Setup excludes mounted disks, live media and disks with a `ZACKPERSIST`
@@ -73,7 +77,8 @@ boots a text session without mounting that volume.
 Choose **Text installer** in GRUB and sign in as `root` with the live
 password `zackos`. Run `zackinstall`.
 
-Press **Enter** at the profile prompts to accept glibc, Nix,
+Enter `musl` or `2` at **C library** to go straight to disk selection for the
+BusyBox console. Press **Enter** at the profile prompts for GNU glibc, Nix,
 runit, GRUB and i3. Choose `oxwm` or enter `4` at **Desktop** for OxWM.
 For Plasma, choose `plasma-x11` and create a regular
 user when prompted. For an offline console, choose `sysvinit` and `none`.
@@ -84,6 +89,21 @@ setup starts.
 Choose a disk by number. Check its path and size before confirming the wipe,
 then set the hostname and passwords. To stay in the live session after
 installing i3 or OxWM, start setup with `zackinstall --no-reboot`.
+
+### musl console
+
+![musl selected with Console only and BusyBox on the disk page](../docs/images/classic/musl-setup.png)
+
+This experimental offline installation uses musl 1.2.6, BusyBox 1.38.0 and
+the same Linux 6.18.71 LTS kernel as the desktop. The live environment
+continues to run i3 on glibc. The installed system boots to a text login
+with the ash shell. It has no desktop, Nix, sudo or su.
+
+Sign in with the account you created. Use `busybox --list` to see the
+commands, `ldd /bin/sh` to see the musl loader and `ip addr` to check
+the first wired adapter. DHCP starts in the background. For administration
+press **Alt+F2**, sign in as root and use `reboot` or `poweroff` when done.
+Press **Alt+F1** to return to your first console.
 
 ## Desktop and system settings
 

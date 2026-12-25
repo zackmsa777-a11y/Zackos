@@ -13,19 +13,39 @@ xvfb-run -a -s '-screen 0 800x600x24' /usr/bin/python3 -m unittest discover -v -
 
 ## Refresh the installer and desktop
 
-For UI changes, download the [original v5.11 ISO parts](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.11-system-tools) with their two checksum files. Join and verify them using the [same commands as v5.12](../README.md#get-the-iso) in a separate, empty directory. The refresh script accepts only the v5.11 image with SHA-256 `28c57229d7ef9fa854c5b233a4ff74d467b2a805e46b4c05f6ef8e8d38a0295e`.
+Download the [original v5.11 ISO parts](https://github.com/zackmsa777-a11y/Zackos/releases/tag/v5.11-system-tools) with their two checksum files. Join and verify them using the [same commands as v5.12](../README.md#get-the-iso) in a separate, empty directory. The refresh script accepts only the v5.11 image with SHA-256 `28c57229d7ef9fa854c5b233a4ff74d467b2a805e46b4c05f6ef8e8d38a0295e`.
 
 Copy that image into `installer/` as `ZackOS-i3.iso` or pass its absolute path to the script below.
 The refresh runs as an ordinary user. On Debian and Ubuntu, install the build tools first.
 
 ```sh
 sudo apt-get install xorriso libarchive-tools build-essential pkg-config libdrm-dev libpng-dev zlib1g-dev \
-    libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils curl
+    libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils curl \
+    squashfs-tools squashfs-tools-ng linux-libc-dev bzip2 file bc bison flex libelf-dev libssl-dev kmod
+./boot/build-kernel.sh --fetch
+./musl/package.sh --fetch
 ./oxwm/package.sh --fetch
-ZACKOS_OFFLINE=1 ./refresh-iso.sh ZackOS-i3.iso ZackOS-dev.iso
+ZACKOS_OFFLINE=1 ./refresh-iso.sh ZackOS-i3.iso ZackOS-Classic-6.18.71.iso
 ```
 
-The fetch step caches the [pinned OxWM 0.14.0 sources](https://github.com/tonybanters/oxwm/tree/887a05ca5a9cd1588709c05cfcfc741a2fe41144),
+The first build compiles [Linux 6.18.71 LTS](../system/kernel/linux.sha256).
+For repeated builds you can build the kernel once and point the refresh
+script at the resulting archive. Use a fresh output path each time.
+
+```sh
+ZACKOS_OFFLINE=1 ./boot/build-kernel.sh zackos-kernel.tar.gz
+ZACKOS_OFFLINE=1 ZACKOS_KERNEL_BUNDLE="$PWD/zackos-kernel.tar.gz" \
+    ./refresh-iso.sh ZackOS-i3.iso ZackOS-dev.iso
+```
+
+Use `JOBS` to limit parallel compilation. The kernel and musl packagers
+check source hashes on every build. Use `ZACKOS_KERNEL_CACHE` and
+`ZACKOS_MUSL_CACHE` to override their cache directories.
+The [musl packager](../installer/musl/package.sh) builds musl 1.2.6 and
+BusyBox 1.38.0 in a temporary directory. The live image includes their
+sources and build recipe under `/usr/local/lib/zackos-installer/musl/source/`.
+
+The OxWM fetch step caches the [pinned OxWM 0.14.0 sources](https://github.com/tonybanters/oxwm/tree/887a05ca5a9cd1588709c05cfcfc741a2fe41144),
 Lua 5.4.8 and, if missing, Zig 0.17.1. The [packager](../installer/oxwm/package.sh)
 checks their SHA-256 hashes on every run. Set `ZACKOS_OXWM_CACHE` to reuse an
 absolute cache path. Without `ZACKOS_OFFLINE=1` the first build fetches any
@@ -48,9 +68,11 @@ With Zig 0.17.1 on your path, extract it, enter `oxwm-0.14.0` and run
 
 The script verifies the input checksum and requires a new output path.
 It rebuilds the installer, live init, desktop defaults, boot splash and
-GRUB artwork. It reuses the kernel, base system and offline Nix packages.
+GRUB artwork. It replaces the old kernel and modules in the compressed
+root and checks the installed kernel against the live boot image.
+It keeps the base userspace and offline Nix packages.
 The output targets x86-64 BIOS and UEFI. It omits the original Apple
-HFS+ hybrid layout. Use the full build for kernel, system tool or package changes.
+HFS+ hybrid layout. Use the full build for system tool or package changes.
 
 ## Rebuild the kernel and base system
 
@@ -118,7 +140,13 @@ checks use an HTTP server on the guest’s loopback interface.
 python3 test-vm-install.py ZackOS-dev.iso qemu virtio bios --accel tcg --output screenshots
 python3 test-vm-install.py ZackOS-dev.iso qemu virtio uefi --accel tcg --offline \
     --desktop oxwm --move-to-sata --output oxwm-screens
+python3 test-vm-install.py ZackOS-dev.iso qemu vmware bios --accel tcg \
+    --libc musl --shutdown acpi --output musl-screens
 ```
+
+The musl test uses the installed serial console. It verifies both accounts,
+the musl loader, kernel checksum, reboot, a saved home file and poweroff.
+It checks DHCP when the guest has a network adapter.
 
 To check the Plasma X11 profile, give the guest internet access to
 `cache.nixos.org`. This test installs Plasma on another disposable disk
