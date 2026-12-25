@@ -59,6 +59,7 @@ rm -f base.sqfs
 # Copy the device nodes straight between archives so the build can run without root.
 bsdtar -cf base.cpio --format newc --exclude zackinstaller --exclude init @old.gz
 "$src/package-installer.sh" "$work/zackinstaller"
+"$src/musl/build-desktop.py" "$work/zackinstaller" "$work/musl"
 install -m755 "$src/../system/live/zack-live-init.sh" init
 bsdtar -cf - --format newc --uid 0 --gid 0 @base.cpio init zackinstaller |
     gzip -n > initramfs.img
@@ -70,6 +71,7 @@ xorriso -indev "$base" -outdev output.iso -boot_image any replay -hfsplus off \
     -map "bundle/$image" /boot/vmlinuz \
     -map squash.img /squash.img \
     -map initramfs.img /boot/initramfs.img \
+    -map musl /musl \
     -map zackinstaller/branding/live.cfg /boot/grub/grub.cfg \
     -map zackinstaller/branding/splash.cfg /boot/grub/splash.cfg \
     -map zackinstaller/branding/grub /boot/grub/zackos \

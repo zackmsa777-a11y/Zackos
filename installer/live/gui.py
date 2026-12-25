@@ -15,7 +15,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import accounts
-from providers.profile import DESKTOPS, LIBCS
+from providers.profile import DESKTOPS, LIBCS, PLASMA, desktops_for
 
 STEPS = ("Welcome", "Destination", "Account", "Review")
 INITS = {"runit": "runit", "sysvinit": "SysVinit"}
@@ -249,30 +249,34 @@ class Wizard(Gtk.ApplicationWindow):
         return box
 
     def library_changed(self, *_):
-        console = self.libc.get_active_id() == "musl"
-        if console:
-            self.glibc_choices = self.desktop.get_active_id(), self.init.get_active_id()
+        libc = self.libc.get_active_id()
+        desktop = self.desktop.get_active_id()
+        self.desktop.remove_all()
+        for key, label in desktops_for(libc).items():
+            self.desktop.append(key, label)
+        self.desktop.set_active_id(PLASMA[libc] if desktop in PLASMA.values() else desktop)
+        if libc == "musl":
+            self.glibc_init = self.init.get_active_id()
             self.init.append("busybox", "BusyBox")
-            self.desktop.set_active_id("none")
             self.init.set_active_id("busybox")
         else:
-            desktop, init = self.glibc_choices
-            self.desktop.set_active_id(desktop)
-            self.init.set_active_id(init)
+            self.init.set_active_id(self.glibc_init)
             self.init.remove(len(INITS))
-        self.desktop.set_sensitive(not console)
-        self.init.set_sensitive(not console)
-        self.account_hint.set_text(self.account_help())
+        self.init.set_sensitive(libc != "musl")
         self.source_changed()
 
     def account_help(self):
         if self.libc.get_active_id() == "musl":
-            return "For administration, sign in as root on a separate console (Alt+F2)."
+            if self.desktop.get_active_id() == "none":
+                return "For administration, sign in as root on a separate console (Alt+F2)."
+            return "Use your login password for sudo. The root account has a separate password."
         return "Use your login password for sudo and the root password for su."
 
     def source_changed(self, *_):
+        if hasattr(self, "account_hint"):
+            self.account_hint.set_text(self.account_help())
         if self.libc.get_active_id() == "musl":
-            self.source_hint.set_text("Offline console only. Choose GNU glibc for a desktop or Nix.")
+            self.source_hint.set_text("Installed from the ISO with BusyBox init. No internet connection needed.")
             return
         desktop = self.desktop.get_active_id()
         online = desktop == "plasma-x11" or (desktop == "none" and self.init.get_active_id() == "runit")

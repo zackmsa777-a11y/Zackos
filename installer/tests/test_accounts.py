@@ -51,7 +51,9 @@ class LiveValidationTests(unittest.TestCase):
         job = dict(self.job, libc="musl", desktop="none", init="busybox")
         profile = backend.validate(job)
         self.assertEqual((profile.libc, profile.package_manager), ("musl", "none"))
-        for override in (dict(libc="other"), dict(libc="glibc"), dict(desktop="i3"),
+        for name in ("i3", "oxwm", "plasma-wayland"):
+            self.assertEqual(backend.validate(dict(job, desktop=name)).desktop, name)
+        for override in (dict(libc="other"), dict(libc="glibc"), dict(desktop="plasma-x11"),
                          dict(init="runit"), dict(user_password="é" * 129)):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 backend.validate({**job, **override})

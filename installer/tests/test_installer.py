@@ -133,13 +133,21 @@ class TextInstallerTests(unittest.TestCase):
 
     def test_musl_console_skips_nix_and_can_go_back_to_glibc(self):
         for name in ("2", "musl"):
-            self.console([name, "1", "y", "pc", "tester"], self.passwords)
+            self.console([name, "none", "1", "y", "pc", "tester"], self.passwords)
             self.assertEqual(self.install.call_args.kwargs["profile"], zackinstall.MUSL_CONSOLE)
             self.install.reset_mock()
         self.cache.assert_not_called()
         self.console(["musl", "back", "gnu", "", "", "", "oxwm", "1", "y", "pc", "tester"], self.passwords)
         self.assertEqual(self.install.call_args.kwargs["profile"], core.InstallerProfile(init="runit", desktop="oxwm"))
-        self.assertIn("BusyBox console only", self.output.getvalue())
+        self.assertIn("BusyBox init", self.output.getvalue())
+        self.cache.assert_not_called()
+
+    def test_musl_desktops_install_offline(self):
+        for choice, expected in (("", "i3"), ("3", "plasma-wayland"), ("oxwm", "oxwm")):
+            self.console(["musl", choice, "1", "y", "pc", "tester"], self.passwords)
+            self.assertEqual(self.install.call_args.kwargs["profile"],
+                             zackinstall.replace(zackinstall.MUSL_CONSOLE, desktop=expected))
+            self.install.reset_mock()
         self.cache.assert_not_called()
 
     def test_text_hidden_options_are_rejected_before_network_or_disk_checks(self):
@@ -159,7 +167,7 @@ class TextInstallerTests(unittest.TestCase):
         self.install.assert_not_called()
 
     def test_text_hidden_entries_leave_the_original_menu_numbers(self):
-        console, i3, plasma, oxwm, unavailable = zackinstall.PROVIDERS["desktop"]
+        console, i3, plasma, oxwm, _, unavailable = zackinstall.PROVIDERS["desktop"]
         with patch.dict(zackinstall.PROVIDERS, {"desktop": [console, unavailable, i3, plasma, oxwm]}), \
                 patch("builtins.input", side_effect=["2", "3", "4"]):
             with self.assertRaises(ValueError):
@@ -259,7 +267,7 @@ class TextInstallerTests(unittest.TestCase):
                 self.run.reset_mock()
 
 
-class TilingSessionTests(unittest.TestCase):
+class DesktopSessionTests(unittest.TestCase):
     def setUp(self):
         temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.target = temp / "target"
@@ -276,6 +284,19 @@ class TilingSessionTests(unittest.TestCase):
             self.enterContext(patch.object(core, name))
         self.enterContext(patch.object(core.subprocess, "run"))
         self.fetch = self.enterContext(patch.object(core, "fetch_tiling_packages"))
+
+    def test_plasma_defaults_leave_shared_directories_readable(self):
+        source = Path(core.__file__).with_name("desktop") / "plasma"
+        shared = self.target / "usr/share"
+        shared.mkdir()
+        shared.chmod(0o755)
+        (source / "share").chmod(0o700)
+        (source / "config/kdeglobals").chmod(0o600)
+        core.copy_plasma_defaults()
+        self.assertEqual(shared.stat().st_mode & 0o777, 0o755)
+        settings = self.target / "etc/xdg/kdeglobals"
+        self.assertEqual(settings.stat().st_mode & 0o777, 0o644)
+        self.assertIn("LookAndFeelPackage=org.zackos.orbit.desktop", settings.read_text())
 
     def check_session(self, desktop, command):
         core.install_wm(desktop, bundled=True)

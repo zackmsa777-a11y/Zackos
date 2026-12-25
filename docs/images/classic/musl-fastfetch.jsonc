@@ -1,0 +1,78 @@
+{
+  "logo": {
+    "type": "file",
+    "source": "/usr/share/zackos/fastfetch-logo.txt",
+    "color": {
+      "1": "light_green",
+      "2": "cyan"
+    },
+    "padding": {
+      "top": 1,
+      "left": 2,
+      "right": 5
+    }
+  },
+  "display": {
+    "separator": "  ",
+    "key": {
+      "width": 11
+    },
+    "color": {
+      "keys": "cyan",
+      "title": "light_green"
+    }
+  },
+  "modules": [
+    "title",
+    "separator",
+    {
+      "type": "os",
+      "key": "System",
+      "format": "{pretty-name} {arch}"
+    },
+    {
+      "type": "kernel",
+      "key": "Kernel",
+      "format": "{sysname} {release}"
+    },
+    {
+      "type": "command",
+      "key": "Libc",
+      "text": "/lib/ld-musl-x86_64.so.1 2>&1 | awk 'NR==2 {print \"musl \" $2}'"
+    },
+    {
+      "type": "initsystem",
+      "key": "Init"
+    },
+    "break",
+    {
+      "type": "de",
+      "key": "Desktop"
+    },
+    {
+      "type": "wm",
+      "key": "WM"
+    },
+    {
+      "type": "terminal",
+      "key": "Terminal"
+    },
+    {
+      "type": "shell",
+      "key": "Shell"
+    },
+    "break",
+    {
+      "type": "memory",
+      "key": "Memory",
+      "format": "{used} / {total}"
+    },
+    {
+      "type": "uptime",
+      "key": "Uptime"
+    },
+    "break",
+    "colors",
+    "break"
+  ]
+}

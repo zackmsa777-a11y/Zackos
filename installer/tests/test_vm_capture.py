@@ -16,9 +16,6 @@ if Image is not None:
     spec = importlib.util.spec_from_file_location("vm_install", script)
     vm_install = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vm_install)
-    spec = importlib.util.spec_from_file_location("plasma_install", script.with_name("test-plasma-install.py"))
-    plasma_install = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(plasma_install)
 
 
 @unittest.skipUnless(Image, "requires Pillow")
@@ -136,10 +133,10 @@ class CaptureRenderedTests(unittest.TestCase):
         full.paste("#f4f6ec", (270, 210, 320, 240))
         frames = iter([desktop, left, left, full, full])
         self.vm.screen.side_effect = lambda path: next(frames).save(path)
-        with patch.object(plasma_install, "time") as clock:
+        with patch.object(vm_install, "time") as clock:
             # A cold start under software emulation can take several minutes.
             clock.monotonic.side_effect = [0, 1, 160, 210, 300, 303]
-            frame = plasma_install.capture_wallpaper(self.vm, self.output)
+            frame = vm_install.capture_plasma_desktop(self.vm, self.output)
         self.assertEqual(self.vm.screen.call_count, 5)
         self.assertEqual(frame.tobytes(), full.tobytes())
 
@@ -154,9 +151,9 @@ class CaptureRenderedTests(unittest.TestCase):
         menu.paste("#405569", (0, 180, 300, 450))
         frames = iter([notice, notice, opening, menu, menu])
         self.vm.screen.side_effect = lambda path: next(frames).save(path)
-        with patch.object(plasma_install, "time") as clock:
+        with patch.object(vm_install, "time") as clock:
             clock.monotonic.side_effect = [0, 1, 3, 12, 22, 23]
-            plasma_install.capture_launcher(self.vm, desktop, self.output)
+            vm_install.capture_plasma_launcher(self.vm, desktop, self.output)
         self.assertEqual(self.vm.screen.call_count, 5)
         with Image.open(self.output) as saved:
             self.assertEqual(saved.tobytes(), menu.tobytes())

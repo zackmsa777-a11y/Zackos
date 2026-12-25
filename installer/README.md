@@ -43,11 +43,11 @@ you need first. Setup copies the original read-only image, so save live files
 separately even if you use persistence.
 
 1. Select **Install ZackOS**, then choose the disk and **C library**.
-   Keep **GNU glibc** for **i3 desktop**, **[OxWM (X11)](#using-oxwm)**, KDE or a GNU console.
-   i3 and OxWM install offline with either init system. The GNU console
-   works offline with SysVinit. Plasma and the GNU console with runit need
-   internet access. Selecting **[musl](#musl-console)** sets **Console only**
-   and **BusyBox** automatically. Switching back restores your previous choices.
+   Choose **i3 desktop**, **[OxWM (X11)](#using-oxwm)**, **KDE Plasma** or **Console only**.
+   [musl](#musl-desktops) installs all four offline with BusyBox init. Switching
+   between libraries keeps your desktop and changes Plasma to the supported session.
+   GNU glibc uses runit or SysVinit. Plasma X11 and the GNU console with
+   runit need internet access.
 2. Enter a computer name, username and passwords for your account and root.
    Click **Review**.
 3. [Review the disk](../docs/images/classic/review.png). Verify its model, size and path. Tick **Erase all data** for that
@@ -55,7 +55,7 @@ separately even if you use persistence.
 4. When setup finishes, restart from disk. **Stay in live session** cancels
    the restart and returns to the desktop. **Esc** stops
    the 20-second countdown with the result still visible. For graphical installations, use your
-   new account at the LightDM sign-in screen.
+   new account at the sign-in screen.
 
 Choose an unused username of up to 32 characters.
 Start with a lowercase letter or underscore. Lowercase letters, numbers,
@@ -77,11 +77,10 @@ boots a text session without mounting that volume.
 Choose **Text installer** in GRUB and sign in as `root` with the live
 password `zackos`. Run `zackinstall`.
 
-Enter `musl` or `2` at **C library** to go straight to disk selection for the
-BusyBox console. Press **Enter** at the profile prompts for GNU glibc, Nix,
-runit, GRUB and i3. Choose `oxwm` or enter `4` at **Desktop** for OxWM.
-For Plasma, choose `plasma-x11` and create a regular
-user when prompted. For an offline console, choose `sysvinit` and `none`.
+Choose `musl` or `2` at **C library** to go directly to **Desktop**.
+For GNU glibc, press Enter to keep the defaults for Nix, runit and GRUB.
+The desktop numbers are the same for both libraries. Enter `1` for a console,
+`2` for i3 (the default), `3` for Plasma or `4` for OxWM.
 Enter a listed name or number. Type `back` at a menu or the erase prompt
 to change an earlier choice. Press **Ctrl+C** to cancel before
 setup starts.
@@ -90,20 +89,29 @@ Choose a disk by number. Check its path and size before confirming the wipe,
 then set the hostname and passwords. To stay in the live session after
 installing i3 or OxWM, start setup with `zackinstall --no-reboot`.
 
+### musl desktops
+
+![Desktop selection with musl and BusyBox init](../docs/images/classic/musl-setup.png)
+
+Choose **musl** and leave the desktop set to **i3** for the Classic panel,
+Applications menu, Kitty, Firefox ESR and Thunar. OxWM uses the same apps
+and keyboard shortcuts. For a full desktop with Dolphin, Konsole and
+System Settings, choose **[KDE Plasma Wayland](../docs/images/classic/musl-plasma.png)**. Sign in at SDDM for Plasma
+or LightDM for i3 and OxWM. Use `sudo` with your own password.
+
+The live environment stays on glibc. The installed system runs musl 1.2.6,
+BusyBox 1.38.0 and Linux 6.18.71 LTS. Run `ldd /usr/bin/kitty` after
+installation to see the musl loader. Allow at least 3 GiB for a tiling
+desktop or 5 GiB for Plasma, plus the EFI partition and room for your files.
+The desktop packages come from a pinned Alpine Linux snapshot. This
+experimental build has no Nix, apk or automatic package updates.
+
 ### musl console
 
-![musl selected with Console only and BusyBox on the disk page](../docs/images/classic/musl-setup.png)
-
-This experimental offline installation uses musl 1.2.6, BusyBox 1.38.0 and
-the same Linux 6.18.71 LTS kernel as the desktop. The live environment
-continues to run i3 on glibc. The installed system boots to a text login
-with the ash shell. It has no desktop, Nix, sudo or su.
-
-Sign in with the account you created. Use `busybox --list` to see the
-commands, `ldd /bin/sh` to see the musl loader and `ip addr` to check
-the first wired adapter. DHCP starts in the background. For administration
-press **Alt+F2**, sign in as root and use `reboot` or `poweroff` when done.
-Press **Alt+F1** to return to your first console.
+Choose **Console only** for the smaller ash system. Use `busybox --list` to
+see the commands, `ldd /bin/sh` to check the loader and `ip addr` to check
+the first wired adapter. DHCP starts in the background. Press **Alt+F2** to
+sign in as root for administration and **Alt+F1** to return to your console.
 
 ## Desktop and system settings
 

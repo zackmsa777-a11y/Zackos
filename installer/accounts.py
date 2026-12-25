@@ -31,4 +31,4 @@ def check_password(value, libc="glibc"):
         raise ValueError("Use a shorter password. The limit is 511 UTF-8 bytes.")
     # musl's SHA-512 crypt rejects longer input even if setup accepts it.
     if libc == "musl" and len(value.encode("utf-8")) > 256:
-        raise ValueError("The musl console supports passwords up to 256 UTF-8 bytes.")
+        raise ValueError("The musl system supports passwords up to 256 UTF-8 bytes.")

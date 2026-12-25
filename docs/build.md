@@ -19,11 +19,12 @@ Copy that image into `installer/` as `ZackOS-i3.iso` or pass its absolute path t
 The refresh runs as an ordinary user. On Debian and Ubuntu, install the build tools first.
 
 ```sh
-sudo apt-get install xorriso libarchive-tools build-essential pkg-config libdrm-dev libpng-dev zlib1g-dev \
+sudo apt-get install xorriso libarchive-tools build-essential python3 pkg-config libdrm-dev libpng-dev zlib1g-dev \
     libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils curl \
     squashfs-tools squashfs-tools-ng linux-libc-dev bzip2 file bc bison flex libelf-dev libssl-dev kmod
 ./boot/build-kernel.sh --fetch
 ./musl/package.sh --fetch
+./musl/build-desktop.py --fetch
 ./oxwm/package.sh --fetch
 ZACKOS_OFFLINE=1 ./refresh-iso.sh ZackOS-i3.iso ZackOS-Classic-6.18.71.iso
 ```
@@ -44,6 +45,15 @@ check source hashes on every build. Use `ZACKOS_KERNEL_CACHE` and
 The [musl packager](../installer/musl/package.sh) builds musl 1.2.6 and
 BusyBox 1.38.0 in a temporary directory. The live image includes their
 sources and build recipe under `/usr/local/lib/zackos-installer/musl/source/`.
+
+The [desktop builder](../installer/musl/build-desktop.py) needs Python 3.12
+or later. It checks the x86-64 package hashes in [musl/desktop](../installer/musl/desktop)
+and caches about 1 GiB under `$XDG_CACHE_HOME/zackos/musl-desktop/v3.25`
+(default `~/.cache`). Set `ZACKOS_MUSL_DESKTOP_CACHE` to change the directory.
+The [package lists and update instructions](../installer/musl/desktop/README.md) are next to the hashes.
+The two archives under `/musl` stay on the ISO. Only the checksums and the
+musl build of OxWM travel in the initramfs. The installer verifies each
+selected archive before partitioning.
 
 The OxWM fetch step caches the [pinned OxWM 0.14.0 sources](https://github.com/tonybanters/oxwm/tree/887a05ca5a9cd1588709c05cfcfc741a2fe41144),
 Lua 5.4.8 and, if missing, Zig 0.17.1. The [packager](../installer/oxwm/package.sh)
@@ -142,11 +152,17 @@ python3 test-vm-install.py ZackOS-dev.iso qemu virtio uefi --accel tcg --offline
     --desktop oxwm --move-to-sata --output oxwm-screens
 python3 test-vm-install.py ZackOS-dev.iso qemu vmware bios --accel tcg \
     --libc musl --shutdown acpi --output musl-screens
+python3 test-vm-install.py ZackOS-dev.iso qemu vmware bios --accel tcg --offline \
+    --libc musl --desktop oxwm --output musl-oxwm
+python3 test-vm-install.py ZackOS-dev.iso qemu virtio uefi --accel tcg --offline \
+    --libc musl --desktop plasma-wayland --output musl-plasma
 ```
 
 The musl test uses the installed serial console. It verifies both accounts,
 the musl loader, kernel checksum, reboot, a saved home file and poweroff.
-It checks DHCP when the guest has a network adapter.
+It checks DHCP when the guest has a network adapter. The musl test defaults
+to the small console. Pass `--desktop i3`, `--desktop oxwm` or
+`--desktop plasma-wayland` to sign in through the graphical greeter.
 
 To check the Plasma X11 profile, give the guest internet access to
 `cache.nixos.org`. This test installs Plasma on another disposable disk

@@ -19,7 +19,7 @@ import urllib.request
 import shutil
 
 import accounts
-from providers import musl
+from providers import musl, musl_desktop
 from providers.profile import TILING_DESKTOPS, InstallerProfile
 from providers.registry import validate_profile
 
@@ -175,7 +175,7 @@ def base_source():
 
 
 def bundled_desktop(profile):
-    return profile.desktop in TILING_DESKTOPS and MEDIA_DESKTOP.is_mount()
+    return profile.libc == "glibc" and profile.desktop in TILING_DESKTOPS and MEDIA_DESKTOP.is_mount()
 
 
 def check_oxwm():
@@ -369,8 +369,11 @@ def write_grub_cfg(part, label="ZACKROOT"):
     logo_dir = Path(TARGET, "usr/share/pixmaps")
     logo_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(branding / "zackos.svg", logo_dir / "zackos.svg")
-    graphical = (Path(TARGET) / "etc/lightdm/lightdm.conf").is_file()
-    boot_args = " quiet loglevel=3 init=/usr/local/lib/zackos-installer/boot/installed-init" if graphical else ""
+    graphical = any((Path(TARGET) / file).is_file() for file in ("etc/lightdm/lightdm.conf", "etc/sddm.conf"))
+    boot_args = ""
+    if graphical and not (Path(TARGET) / "lib/ld-musl-x86_64.so.1").is_symlink():
+        boot_args = " quiet loglevel=3 init=/usr/local/lib/zackos-installer/boot/installed-init"
+    # With nomodeset, simpledrm needs GRUB's framebuffer even when BusyBox starts the desktop.
     graphics_handoff = "    set gfxpayload=keep\n" if graphical else ""
     recovery = ""
     sulogin = Path(TARGET, "usr/sbin/sulogin")
@@ -544,12 +547,15 @@ def prepare_x11_session():
     configure_dbus()
 
 
-def configure_tiling_session(choice):
+def configure_tiling_session(choice, *, native=False):
     target = Path(TARGET)
-    profile = "/nix/var/nix/profiles/default"
-    prepare_x11_session()
+    profile = "/usr" if native else "/nix/var/nix/profiles/default"
+    if not native:
+        prepare_x11_session()
     command = "/usr/local/bin/oxwm" if choice == "oxwm" else "i3"
     session = target / "etc/X11/zackos-session"
+    session.parent.mkdir(parents=True, exist_ok=True)
+    launcher = "/usr/local/lib/zackos-audio " if native else ""
     session.write_text(
         "#!/bin/sh\n"
         f"export PATH={profile}/bin:/usr/local/bin:/usr/bin:/bin\n"
@@ -560,18 +566,21 @@ def configure_tiling_session(choice):
         '[ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"\n'
         f'export XDG_CURRENT_DESKTOP={choice}\n'
         f'if [ "$#" -eq 0 ]; then set -- {command}; fi\n'
-        'exec dbus-run-session -- "$@"\n'
+        f'exec dbus-run-session -- {launcher}"$@"\n'
     )
     session.chmod(0o755)
 
 
-def configure_lightdm(session_name):
+def configure_lightdm(session_name, *, native=False):
     target = Path(TARGET)
     src = Path(__file__).with_name("desktop") / "login"
     profile = "/nix/var/nix/profiles/default"
     conf = target / "etc/lightdm/lightdm.conf"
     conf.parent.mkdir(parents=True, exist_ok=True)
-    conf.write_text((src / "lightdm.conf").read_text().replace("@SESSION@", session_name))
+    settings = (src / "lightdm.conf").read_text().replace("@SESSION@", session_name)
+    if native:
+        settings = settings.replace(profile, "/usr").replace("/usr/bin/Xorg", "/usr/libexec/Xorg")
+    conf.write_text(settings)
     # Only touch LightDM's PAM files. Console login has its own rules.
     files = {
         "lightdm-gtk-greeter.conf": "etc/lightdm/lightdm-gtk-greeter.conf",
@@ -584,8 +593,13 @@ def configure_lightdm(session_name):
     for name, destination in files.items():
         path = target / destination
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src / name, path)
+        if native and name.endswith(".desktop"):
+            path.write_text((src / name).read_text().replace(profile, "/usr"))
+        else:
+            shutil.copyfile(src / name, path)
         path.chmod(0o644)
+    if native:
+        profile = "/usr"
     wrapper = target / "etc/lightdm/zackos-greeter"
     wrapper.write_text(
         "#!/bin/sh\n"
@@ -593,15 +607,20 @@ def configure_lightdm(session_name):
         'exec "$@"\n'
     )
     wrapper.chmod(0o755)
-    if subprocess.run(["chroot", TARGET, "id", "-u", "lightdm"], capture_output=True).returncode:
+    if native:
+        musl_desktop.prepare_greeter(target, "lightdm")
+    elif subprocess.run(["chroot", TARGET, "id", "-u", "lightdm"], capture_output=True).returncode:
         run(["chroot", TARGET, "useradd", "--system", "--user-group", "--no-create-home",
              "--home-dir", "/var/lib/lightdm", "--shell", "/usr/sbin/nologin", "lightdm"])
-    run(["chroot", TARGET, "install", "-d", "-m", "0750", "-o", "lightdm", "-g", "lightdm",
-         "/var/lib/lightdm", "/var/lib/lightdm/.config", "/var/lib/lightdm/.config/gtk-3.0"])
+    if not native:
+        run(["chroot", TARGET, "install", "-d", "-m", "0750", "-o", "lightdm", "-g", "lightdm",
+             "/var/lib/lightdm", "/var/lib/lightdm/.config", "/var/lib/lightdm/.config/gtk-3.0"])
     (target / "var/lib/lightdm-data").mkdir(mode=0o755, exist_ok=True)
     css = target / "var/lib/lightdm/.config/gtk-3.0/gtk.css"
     shutil.copyfile(src / "greeter.css", css)
     css.chmod(0o644)
+    if native:
+        return
     # The LFS bus looks in /etc for the policy Nix put in the profile.
     policy = target / "etc/dbus-1/system.d/org.freedesktop.DisplayManager.conf"
     policy.parent.mkdir(parents=True, exist_ok=True)
@@ -635,17 +654,24 @@ def install_plasma_x11():
     link_nix_bins(["startx", "Xorg", "xauth", "urxvt", "startplasma-x11", "kwin_x11", "plasmashell", "konsole", "dolphin"], require_all=True)
     register_nix_fonts()
     prepare_x11_session()
+    copy_plasma_defaults()
     desktop = Path(__file__).with_name("desktop") / "plasma"
     target = Path(TARGET)
-    # Keep Orbit in the wallpaper picker even though we start with a solid background.
-    shutil.copytree(desktop / "share", target / "usr/share", dirs_exist_ok=True)
-    shutil.copytree(desktop / "config", target / "etc/xdg", dirs_exist_ok=True)
     session = target / "etc/X11/zackos-session"
     shutil.copyfile(desktop / "session.sh", session)
     session.chmod(0o755)
     configure_desktop_terminal()
     configure_lightdm("zackos-plasma")
     write_xinitrc("plasma-x11")
+
+
+def copy_plasma_defaults():
+    desktop = Path(__file__).with_name("desktop") / "plasma"
+    # Copying the directory modes too could leave all of /usr/share private.
+    for name, destination in (("share", "usr/share"), ("config", "etc/xdg")):
+        folder = desktop / name
+        copy_desktop_defaults({file.relative_to(desktop.parent): [Path(destination) / file.relative_to(folder)]
+                               for file in folder.rglob("*") if file.is_file()})
 
 
 def register_nix_fonts():
@@ -712,7 +738,7 @@ def copy_desktop_defaults(files):
             path.chmod(0o644)
 
 
-def configure_desktop_terminal():
+def configure_desktop_terminal(*, native=False):
     copy_desktop_defaults({
         "terminal/kitty.conf": ["etc/skel/.config/kitty/kitty.conf"],
         "terminal/zprofile": ["etc/skel/.zprofile"],
@@ -722,20 +748,21 @@ def configure_desktop_terminal():
     })
     # Fastfetch reads Kitty's version here before falling back to a terminal query.
     kitty_lib = Path(TARGET, "usr/lib/kitty")
-    if not os.path.lexists(kitty_lib):
+    if not native and not os.path.lexists(kitty_lib):
         kitty_lib.symlink_to("/nix/var/nix/profiles/default/lib/kitty")
 
     shells = Path(TARGET, "etc/shells")
     known = shells.read_text().splitlines() if shells.exists() else ["/bin/sh", "/bin/bash"]
-    if DESKTOP_SHELL not in known:
-        shells.write_text("\n".join([*known, DESKTOP_SHELL, ""]))
+    shell = "/bin/zsh" if native else DESKTOP_SHELL
+    if shell not in known:
+        shells.write_text("\n".join([*known, shell, ""]))
     release = Path(TARGET, "etc/os-release")
     if not os.path.lexists(release):
         release.write_text('NAME=ZackOS\nPRETTY_NAME=ZackOS\nID=zackos\n'
                            'HOME_URL="https://github.com/zackmsa777-a11y/Zackos"\n')
 
 
-def write_tiling_config(choice):
+def write_tiling_config(choice, *, native=False):
     files = {
         "Xresources": ["etc/X11/zackos.Xresources"],
         "orbit.png": ["usr/share/backgrounds/zackos/orbit.png"],
@@ -743,7 +770,7 @@ def write_tiling_config(choice):
     if choice == "oxwm":
         program = Path(TARGET, "usr/local/bin/oxwm")
         program.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(OXWM / "oxwm", program)
+        shutil.copyfile((musl.PAYLOAD if native else OXWM) / "oxwm", program)
         program.chmod(0o755)
         files.update({
             "oxwm/config.lua": ["etc/skel/.config/oxwm/config.lua", "root/.config/oxwm/config.lua"],
@@ -759,7 +786,7 @@ def write_tiling_config(choice):
             "i3status.conf": ["etc/zackos/i3status.conf"],
         })
     copy_desktop_defaults(files)
-    configure_desktop_terminal()
+    configure_desktop_terminal(native=native)
     gtk = Path(TARGET, "etc/gtk-3.0/settings.ini")
     gtk.parent.mkdir(parents=True, exist_ok=True)
     settings = configparser.ConfigParser(interpolation=None)
@@ -1007,6 +1034,20 @@ def check_package_cache():
         raise InstallError(f"Cannot reach the Nix package cache over HTTPS ({exc})") from exc
 
 
+def install_musl_desktop(choice, username):
+    target = Path(TARGET)
+    musl_desktop.unpack(target, choice, username)
+    if choice == "plasma-wayland":
+        copy_plasma_defaults()
+        configure_desktop_terminal(native=True)
+    else:
+        configure_tiling_session(choice, native=True)
+        configure_lightdm(f"zackos-{choice}", native=True)
+        write_xinitrc(choice)
+        write_tiling_config(choice, native=True)
+    musl_desktop.enable(target, choice, username)
+
+
 def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
                  root_password="", username=None, user_password=None, profile=None, identity=None, progress=None):
     profile = profile or InstallerProfile(desktop=wm_choice or "i3", init=init_choice or "sysvinit")
@@ -1022,9 +1063,9 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
         destination = selected_disk(disk, identity)
         bundled = bundled_desktop(profile)
         offline_profile = desktop_profile() if bundled else None
-        if profile.desktop == "oxwm":
+        if profile.libc == "glibc" and profile.desktop == "oxwm":
             check_oxwm()
-        if not bundled and (profile.desktop != "none" or profile.init == "runit"):
+        if profile.libc == "glibc" and not bundled and (profile.desktop != "none" or profile.init == "runit"):
             check_package_cache()
         if os.path.ismount(TARGET):
             raise InstallError("The installation target is already mounted")
@@ -1048,9 +1089,13 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
                 accounts.check_password(user_password, profile.libc)
             console = None
             if profile.libc == "musl":
-                if destination["bytes"] < (512 + (ESP_MIB if efi else 0)) * 1024**2:
-                    raise InstallError("Choose a disk with at least 512 MiB for musl plus space for the EFI partition.")
+                size = musl_desktop.minimum_mib(profile.desktop)
+                if destination["bytes"] < (size + (ESP_MIB if efi else 0)) * 1024**2:
+                    raise InstallError(f"Choose a disk with at least {size} MiB for musl plus space for the EFI partition.")
                 console = musl.prepare(base_source(), username, root_password, user_password)
+                if profile.desktop != "none":
+                    report(0, "Checking the musl desktop on the installation media")
+                    musl_desktop.verify(profile.desktop, username)
         except ValueError as exc:
             raise InstallError(str(exc)) from exc
         if not console:
@@ -1074,7 +1119,13 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
             write_fstab(part, esp=esp)
             write_profile(profile)
             set_hostname(hostname)
-            if console:
+            if console and profile.desktop != "none":
+                report(2, "Copying musl desktop packages from the installation media")
+                install_musl_desktop(profile.desktop, username)
+                report(3, "Indexing fonts, applications and devices")
+                if chroot_run("/usr/local/sbin/cache-desktop").returncode:
+                    raise InstallError("Could not prepare the musl desktop caches. Check the install log.")
+            elif console:
                 report(3, "Setting up the musl console")
             else:
                 set_root_password(root_password)
@@ -1094,7 +1145,7 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
                 install_init(profile.init, part, bundled)
             report(4, "Installing GRUB")
             install_bootloader(disk, part, esp=esp)
-            if profile.desktop != "none" and username:
+            if not console and profile.desktop != "none" and username:
                 marker = Path(TARGET, "boot/grub/zackos-first-user")
                 marker.write_text(username + "\n")
                 marker.chmod(0o600)

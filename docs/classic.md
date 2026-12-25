@@ -1,6 +1,6 @@
 # ZackOS Classic
 
-Classic boots into i3. [Build the current ISO](build.md#refresh-the-installer-and-desktop) for Linux 6.18.71 LTS and a choice of GNU glibc or the [musl console](../installer/README.md#musl-console). Keep glibc for [OxWM](#install-oxwm) and the other desktop sessions.
+Classic boots into i3. [Build the current ISO](build.md#refresh-the-installer-and-desktop) for Linux 6.18.71 LTS and a choice of GNU glibc or [musl](../installer/README.md#musl-desktops). Both support i3, [OxWM](#install-oxwm), KDE Plasma and a console.
 
 The [upstream fix for CVE-2026-99999](https://www.cve.org/CVERecord?id=CVE-2026-99999) is included from 6.18.57 in the 6.18 series. Run `uname -r` in the guest to check its running kernel. Booting a new ISO leaves an existing installation unchanged.
 
@@ -39,7 +39,9 @@ Click **1** through **5** to switch workspaces. Hover for their names. **Super+S
 
 ![Kitty and Thunar tiled in the same workspace](images/classic/thunar.png)
 
-The optional KDE Plasma X11 session puts [Applications](images/classic/plasma-launcher.png), window titles and the clock on [one bottom panel](images/classic/plasma-desktop.png). [Konsole](images/classic/plasma-konsole.png) opens at the same Zsh prompt. Installing Plasma requires an internet connection.
+KDE Plasma puts [Applications](images/classic/musl-plasma.png), window titles and the clock on [one bottom panel](images/classic/plasma-desktop.png). Press Super to open the menu, then choose [Dolphin](images/classic/musl-dolphin.png) to browse your files. Ctrl+Alt+T opens [Konsole](images/classic/plasma-konsole.png) with the same Zsh prompt. Plasma on musl uses Wayland and installs offline. [Plasma X11 on GNU](images/classic/plasma-launcher.png) needs internet during setup.
+
+To show the C library, init system and desktop in [Fastfetch](images/classic/musl-fastfetch.png), save [this preset](images/classic/musl-fastfetch.jsonc) on a Classic musl desktop and run `fastfetch --config musl-fastfetch.jsonc` from the same directory. The preset reads the version from the installed musl loader.
 
 See [desktop settings](../installer/README.md#desktop-and-system-settings) to use the Orbit background, show CPU and memory usage or run Fastfetch automatically.
 
@@ -51,7 +53,7 @@ Open **Applications → Install ZackOS**. The [640×480 layout](images/classic/c
 
 ## Install OxWM
 
-Select **Desktop → OxWM (X11)** on the disk page. In the text installer, enter `4` or `oxwm` at the desktop prompt. Both SysVinit and runit are supported. The live ISO still starts i3.
+Select **Desktop → OxWM (X11)** on the disk page. In the text installer, enter `4` or `oxwm` at the desktop prompt. GNU offers SysVinit or runit. The musl build uses BusyBox init. The live ISO still starts i3.
 
 ![OxWM chosen in the Classic installer on a 640×480 display](images/classic/oxwm-setup.png)
 

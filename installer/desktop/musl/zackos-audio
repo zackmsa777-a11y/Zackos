@@ -1,0 +1,5 @@
+#!/bin/sh
+pipewire &
+wireplumber &
+pipewire-pulse &
+exec "$@"

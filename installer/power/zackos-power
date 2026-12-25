@@ -109,8 +109,12 @@ class PowerServer(socketserver.UnixStreamServer):
                 # The clock can jump while we're waiting for a scheduled shutdown.
                 return min(delay, 5)
             reboot = self.pending["action"] == "reboot"
-            args = (["/usr/local/bin/runit-init", "6" if reboot else "0"] if init == "runit"
-                    else ["/sbin/shutdown", "-r" if reboot else "-h", "now"])
+            if init == "busybox":
+                args = ["/sbin/reboot" if reboot else "/sbin/poweroff"]
+            elif init == "runit":
+                args = ["/usr/local/bin/runit-init", "6" if reboot else "0"]
+            else:
+                args = ["/sbin/shutdown", "-r" if reboot else "-h", "now"]
             # SysV stops this service during shutdown. Its child has to outlive us.
             try:
                 self.issued = subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL)
@@ -177,7 +181,7 @@ def status_text(result):
 
 def main():
     args = sys.argv[1:]
-    if args in (["--serve", "runit"], ["--serve", "sysvinit"]):
+    if args in (["--serve", "runit"], ["--serve", "sysvinit"], ["--serve", "busybox"]):
         serve(args[1])
         return
     request = command(Path(sys.argv[0]).name, args)

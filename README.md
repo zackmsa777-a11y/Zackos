@@ -10,11 +10,14 @@ ZackOS is an x86-64 Linux distribution built from source with Linux From Scratch
 
 ## Classic desktop
 
-On **Choose a disk**, keep **GNU glibc** for [i3](docs/images/classic/launcher.png), [**OxWM (X11)**](docs/classic.md#install-oxwm) or KDE. In the text installer, enter `4` or `oxwm` at the desktop prompt for OxWM. Both tiling desktops install offline with runit or SysVinit.
+Choose **GNU glibc** or [**musl**](installer/README.md#musl-desktops) on the disk page. Both offer [i3](docs/images/classic/launcher.png), [OxWM](docs/classic.md#install-oxwm), KDE Plasma and a text console. The live image starts in i3 on glibc.
 
-Press **Super+D** to find an application, **Super+Enter** for Kitty or **Super+F2** for Thunar. In OxWM, **Super+F1** opens the manual. The [graphical installer](docs/images/classic/compact-welcome.png) fits a 640×480 display.
+| C library | i3 and OxWM | KDE Plasma | Init system |
+| --- | --- | --- | --- |
+| GNU glibc | X11, offline | [X11](docs/images/classic/plasma-launcher.png), internet required | runit or SysVinit |
+| musl | X11, offline | [Wayland](docs/images/classic/musl-plasma.png), offline | BusyBox |
 
-[KDE Plasma X11](docs/images/classic/plasma-launcher.png) needs internet during setup. For an offline console, choose **Console only** with glibc and SysVinit, or select [**musl**](installer/README.md#musl-console) for a small BusyBox system without Nix.
+In i3 and OxWM, press **Super+D** to find an application, **Super+Enter** for Kitty or **Super+F2** for Thunar. In OxWM, **Super+F1** opens the manual. On Plasma, press **Super** for Applications or **Ctrl+Alt+T** for Konsole. The [graphical installer](docs/images/classic/compact-welcome.png) fits a 640×480 display.
 
 Already using i3 on Orbit? [Switch your account to Classic](docs/classic.md#switch-an-existing-v512-i3-account) without reinstalling, or [change individual settings](installer/README.md#desktop-and-system-settings).
 

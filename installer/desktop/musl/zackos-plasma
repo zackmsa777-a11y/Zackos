@@ -1,0 +1,6 @@
+#!/bin/sh
+# Compiling shaders on a virtual CPU can leave the panel blank for minutes.
+case "$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null)" in
+    *VirtualBox*|*QEMU*) export QT_QUICK_BACKEND=software ;;
+esac
+exec /usr/share/sddm/scripts/wayland-session "$@"

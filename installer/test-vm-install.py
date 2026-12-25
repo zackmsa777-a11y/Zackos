@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 
 HERE = Path(__file__).resolve().parent
 PATH = "/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin"
@@ -352,6 +352,60 @@ def capture_rendered(vm, path, minimum_pixels, timeout=45):
         time.sleep(.25)
 
 
+def capture_plasma_desktop(vm, output):
+    # Require the plain desktop and a panel at both ends of the bottom edge.
+    start = time.monotonic()
+    until = start + (480 if vm.options.accel == "tcg" else 45)
+    next_input = start + 90
+    ready = False
+    while (now := time.monotonic()) < until:
+        # A first login under TCG can take longer than the screen lock timer.
+        if vm.options.accel == "tcg" and now > next_input:
+            vm.hmp("sendkey shift 50")
+            next_input = now + 90
+        vm.screen(output)
+        with Image.open(output) as source:
+            frame = source.convert("RGB")
+        w, h = frame.size
+        area = (w//10, h//4, 9*w//10, 3*h//4)
+        difference = ImageChops.difference(frame, Image.new("RGB", frame.size, "#303438"))
+        ends = [(0, h-25, w//6, h-3), (5*w//6, h-25, w, h-3)]
+        visible = (max(ImageStat.Stat(difference.crop(area)).mean) < 4 and
+                   all(max(ImageStat.Stat(difference.crop(edge)).mean) > 7 for edge in ends))
+        if ready and visible:
+            return frame
+        ready = visible
+        time.sleep(1.5 if vm.options.accel == "tcg" else .6)
+    raise RuntimeError("The charcoal desktop and bottom panel did not appear together")
+
+
+def capture_plasma_launcher(vm, desktop, output):
+    # A change in the clock can look like the menu opening. Sample just
+    # the area above the launcher button.
+    w, h = desktop.size
+    region = (0, max(h // 3, h - 500), min(w // 2, 620), h - 38)
+    until = time.monotonic() + (120 if vm.options.accel == "tcg" else 15)
+    previous = None
+    while time.monotonic() < until:
+        time.sleep(.6)
+        vm.screen(output)
+        with Image.open(output) as source:
+            image = source.convert("RGB")
+        if image.size != desktop.size:
+            previous = None
+            continue
+        diff = ImageChops.difference(desktop, image).crop(region)
+        if max(ImageStat.Stat(diff).mean) <= 9:
+            previous = None
+            continue
+        if previous is not None:
+            changes = ImageChops.difference(previous, diff).convert("L").histogram()
+            if sum(changes[8:]) <= diff.width * diff.height // 500:
+                return
+        previous = diff
+    raise RuntimeError("The application launcher did not appear")
+
+
 def check_live_desktop(vm, live, screenshot):
     if getattr(vm.options, "offline", False):
         check_no_nic(live)
@@ -442,15 +496,67 @@ def check_system_tools(disk, root_pass, user_pass, *, online=False):
     print("Verified separate su and sudo passwords from the regular account.", flush=True)
 
 
+def check_musl_desktop(vm, disk, opt, password):
+    plasma = opt.desktop == "plasma-wayland"
+    disk.run("sudo -u tester sh -c 'test ! -r /etc/shadow && touch /home/tester/check'; visudo -c")
+    disk.send("sudo -u tester sudo -k -p 'Password:' /usr/bin/id -u")
+    disk.until(b"Password:", 45)
+    disk.send(password)
+    assert disk.until(disk.prompt, 60).splitlines()[-1] == "0"
+    if plasma:
+        disk.wait("pgrep -u sddm -f '^/usr/bin/sddm-greeter' && ls /run/sddm/xauth_*")
+        auth = "$(ls /run/sddm/xauth_* | head -1)"
+    else:
+        disk.wait("grep -q 'Prompt greeter with' /var/log/lightdm/lightdm.log", 170)
+        auth = "/run/lightdm/root/:0"
+    disk.send(f"export DISPLAY=:0 XAUTHORITY={auth}")
+    disk.until(disk.prompt, 10)
+    capture_rendered(vm, opt.output / "login.png", {"#303438": 50000}, timeout=200)
+    disk.run(f"xdotool type --clearmodifiers --delay 100 {password}; xdotool key Return")
+    if plasma:
+        disk.wait("pgrep -xu tester plasmashell && pgrep -xu tester kwin_wayland", 600)
+        desktop = capture_plasma_desktop(vm, opt.output / "plasma-desktop.png")
+        disk.run("grep -qx menuLabel=Applications /home/tester/.config/plasma-org.kde.plasma.desktop-appletsrc")
+        if opt.platform == "qemu":
+            vm.hmp("sendkey meta_l 50")
+            capture_plasma_launcher(vm, desktop, opt.output / "plasma-launcher.png")
+            vm.hmp("sendkey ret 50")
+            disk.wait("pgrep -xu tester dolphin", 150)
+        binary = "/usr/bin/plasmashell"
+    else:
+        disk.wait(f"pgrep -xu tester {opt.desktop}", 150)
+        binary = "/usr/bin/i3" if opt.desktop == "i3" else "/usr/local/bin/oxwm"
+        if opt.desktop == "i3":
+            disk.wait("xdotool search --onlyvisible --name '^ZackOS Panel$'", 150)
+        else:
+            # OxWM starts before it has read its key bindings and drawn the bar.
+            capture_rendered(vm, opt.output / "oxwm.png", {"#303438": 50000, "#202428": 6000}, timeout=150)
+        disk.run("xdotool key --delay 100 Super_L+d")
+        disk.wait("xdotool search --onlyvisible --name '^ZackOS Applications$'", 180)
+        capture_rendered(vm, opt.output / "launcher.png", {"#405569": 4500, "#191c1f": 2500}, timeout=100)
+        disk.run("xdotool key Escape")
+        disk.wait("! xdotool search --onlyvisible --name '^ZackOS Applications$'")
+        disk.run("xdotool key --delay 100 Super_L+Return")
+        disk.wait("xdotool search --onlyvisible --class kitty && pgrep -xu tester zsh", 280)
+    disk.run(f"ldd {binary} | grep ld-musl; test ! -e /nix; test -S /run/zackos-power/control")
+    vm.screen(opt.output / "desktop.png")
+    print("Verified native musl desktop and user login", opt.desktop, flush=True)
+
+
 def check_musl(vm, opt, root_pass, user_pass, kernel, firmware, tcg):
-    disk = MuslSerial(vm.serial, user_pass, "tester", tcg=tcg)
+    graphical = opt.desktop != "none"
+    disk = (MuslSerial(vm.serial, root_pass, "root", tcg=tcg) if graphical else
+            MuslSerial(vm.serial, user_pass, "tester", tcg=tcg))
     # ash reads a byte at a time. Some /proc/sys files return EOF on the second read.
     levels = disk.run("cat /proc/sys/kernel/printk").split()
     assert levels and levels[0] == "4", levels
-    disk.run('test "$(id -u)" = 1000; test "$HOME" = /home/tester; test ! -r /etc/shadow; touch ~/check')
-    vm.screen(opt.output / "console.png")
-    disk.send("exit")
-    disk.login(root_pass, "root")
+    if graphical:
+        check_musl_desktop(vm, disk, opt, user_pass)
+    else:
+        disk.run('test "$(id -u)" = 1000; test "$HOME" = /home/tester; test ! -r /etc/shadow; touch ~/check')
+        vm.screen(opt.output / "console.png")
+        disk.send("exit")
+        disk.login(root_pass, "root")
     disk.run(firmware)
     print(disk.run('test "$(id -u)" = 0; test "$(readlink /proc/1/exe)" = /bin/busybox; '
                    'test ! -e /lib64/ld-linux-x86-64.so.2; test -s /usr/lib/modules/$(uname -r)/modules.dep; '
@@ -605,7 +711,7 @@ def main():
     parser.add_argument("video", choices=("virtio", "std", "vmware", "vmsvga", "vboxsvga"))
     parser.add_argument("firmware", choices=("bios", "uefi"))
     parser.add_argument("--libc", choices=("glibc", "musl"), default="glibc")
-    parser.add_argument("--desktop", choices=("i3", "oxwm"))
+    parser.add_argument("--desktop", choices=("i3", "oxwm", "plasma-wayland", "none"))
     parser.add_argument("--init", choices=("runit", "sysvinit"))
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
     parser.add_argument("--offline", action="store_true",
@@ -617,10 +723,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     opt = parser.parse_args()
     if opt.libc == "musl":
-        if opt.desktop or opt.init:
-            parser.error("--libc musl selects the BusyBox console. Omit --desktop and --init.")
-        opt.desktop, opt.init = "none", "busybox"
+        if opt.init:
+            parser.error("--libc musl uses BusyBox init. Omit --init.")
+        opt.desktop, opt.init = opt.desktop or "none", "busybox"
     else:
+        if opt.desktop in ("none", "plasma-wayland"):
+            parser.error("This desktop test requires --libc musl.")
         opt.desktop, opt.init = opt.desktop or "i3", opt.init or "runit"
     if opt.install_timeout is not None and opt.install_timeout <= 0:
         parser.error("--install-timeout must be a positive integer")

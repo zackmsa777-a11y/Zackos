@@ -88,6 +88,7 @@ gzip -dc "$work/old-init.gz" > "$work/old-init.cpio"
 (cd "$work/initrd" && cpio -idm --quiet --no-absolute-filenames < "$work/old-init.cpio")
 rm -rf "$work/initrd/zackinstaller"
 "$src/package-installer.sh" "$work/initrd/zackinstaller"
+"$src/musl/build-desktop.py" "$work/initrd/zackinstaller" "$layout/musl"
 install -m755 "$src/../system/live/zack-live-init.sh" "$work/initrd/init"
 mkdir -p "$root/usr/local/lib"
 cp -a "$work/initrd/zackinstaller" "$root/usr/local/lib/zackos-installer"

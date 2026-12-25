@@ -1,4 +1,5 @@
 """Check what goes on a new musl disk without mounting anything."""
+import hashlib
 from pathlib import Path
 import shutil
 import sys
@@ -7,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from providers import musl
+from providers import musl, musl_desktop
 
 
 class ConsoleTests(unittest.TestCase):
@@ -24,6 +25,31 @@ class ConsoleTests(unittest.TestCase):
         self.modules = work / "test"
         self.modules.mkdir()
         (self.modules / "modules.dep").write_text("test")
+
+    def test_desktop_verifies_only_the_files_it_will_install(self):
+        self.enterContext(patch.object(musl_desktop, "MEDIA", self.media))
+        checks = []
+        for name in ("common.tar.gz", "plasma.tar.gz", "oxwm"):
+            data = name.encode()
+            (self.media / name).write_bytes(data)
+            checks.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
+        (self.media / "desktop.sha256").write_text("".join(checks))
+        for choice in ("i3", "oxwm", "plasma-wayland"):
+            musl_desktop.verify(choice, "tester")
+        (self.media / "plasma.tar.gz").unlink()
+        (self.media / "oxwm").write_bytes(b"wrong binary")
+        for choice in ("oxwm", "plasma-wayland"):
+            with self.assertRaisesRegex(ValueError, "missing or damaged"):
+                musl_desktop.verify(choice, "tester")
+        musl_desktop.verify("i3", "tester")
+        (self.media / "common.tar.gz").write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "missing or damaged"):
+            musl_desktop.verify("i3", "tester")
+
+    def test_desktop_rejects_an_account_used_by_the_greeter(self):
+        for name in ("sddm", "messagebus", "video", "power", "shadow"):
+            with self.assertRaisesRegex(ValueError, "reserve"):
+                musl_desktop.verify("plasma-wayland", name)
 
     def test_accounts_shell_and_loader(self):
         applets = ("init", "sh", "[", "login")

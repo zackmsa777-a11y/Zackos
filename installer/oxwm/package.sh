@@ -55,6 +55,12 @@ install -m755 "$here/build.sh" "$src/build-zackos.sh"
 tar -C "$work" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
     -cJf "$out/source.tar.xz" oxwm-0.14.0
 cd "$src"
+if [[ ${2:-} == --musl ]]; then
+    ./build-zackos.sh -Dtarget=x86_64-linux-musl
+    readelf -l zig-out/bin/oxwm | grep -F '/lib/ld-musl-x86_64.so.1'
+    install -m755 zig-out/bin/oxwm "$out/oxwm"
+    exit 0
+fi
 ./build-zackos.sh
 install -m755 zig-out/bin/oxwm "$out/oxwm"
 # Our shortcuts differ from upstream's. Keep their manual in the source archive.

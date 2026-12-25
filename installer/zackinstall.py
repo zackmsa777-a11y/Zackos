@@ -11,11 +11,12 @@ import sys
 sys.path.insert(0, "/usr/local/lib/zackos-installer")
 import accounts
 import core
-from providers.profile import DESKTOPS, MUSL_CONSOLE, TILING_DESKTOPS, InstallerProfile
+from providers.profile import DESKTOPS, MUSL_CONSOLE, PLASMA, TILING_DESKTOPS, InstallerProfile
 from providers.registry import PROVIDERS, validate_profile
 
 PROFILE_FIELDS = ("libc", "package_manager", "init", "bootloader", "desktop")
 DESKTOP_LABELS = {"none": "Console only", "i3": "Tiling desktop (X11)", "plasma-x11": "KDE Plasma 6 (X11)",
+                  "plasma-wayland": "KDE Plasma 6 (Wayland)",
                   "oxwm": "OxWM dynamic tiling (X11)"}
 
 
@@ -25,11 +26,14 @@ def ask(prompt, default=None):
     return value if value else (default or "")
 
 
-def choose(kind, default):
+def choose(kind, default, libc="glibc"):
     label = {"libc": "C library", "init": "Init system"}.get(kind, kind.replace("_", " ").capitalize())
     # Number the choices before filtering so hiding one doesn't renumber the rest.
     options = {index: provider for index, provider in enumerate(PROVIDERS[kind], 1)
                if provider.status in ("stable", "experimental")}
+    if kind == "desktop" and libc == "musl":
+        index = next(i for i, p in options.items() if p.name == PLASMA["glibc"])
+        options[index] = next(p for p in PROVIDERS[kind] if p.name == PLASMA[libc])
     if len(options) == 1:
         index, provider = next(iter(options.items()))
         raw = ask(f"\n{label}  ({index} = {provider.name})", default)
@@ -54,20 +58,29 @@ def choose_profile(previous=None):
     print("\n1 of 3   System")
     print("Enter a number or name. Press Enter to keep the value in brackets.")
     print("Use back at menus or the erase prompt. Ctrl+C cancels setup.")
-    if previous and previous.libc == "musl":
-        previous = None
-    values = (previous or InstallerProfile(init="runit")).to_dict()
+    values = InstallerProfile(init="runit").to_dict()
+    if previous:
+        if previous.libc == "musl":
+            values.update(libc="musl", desktop=previous.desktop)
+        else:
+            values.update(previous.to_dict())
     step = len(PROFILE_FIELDS) - 1 if previous else 0
     while step < len(PROFILE_FIELDS):
         kind = PROFILE_FIELDS[step]
-        choice = choose(kind, values[kind])
-        if kind == "libc" and choice == "musl":
-            print("ZackOS musl uses BusyBox init and a text console. No desktop or package manager.")
-            return MUSL_CONSOLE
+        choice = choose(kind, values[kind], values["libc"])
         if choice == "back":
-            step = max(0, step - 1)
+            step = 0 if values["libc"] == "musl" else max(0, step - 1)
         else:
             values[kind] = choice
+            if kind == "libc":
+                if values["desktop"] in PLASMA.values():
+                    values["desktop"] = PLASMA[choice]
+                if choice == "musl":
+                    print("All musl sessions install offline with BusyBox init.")
+                    step = PROFILE_FIELDS.index("desktop")
+                    continue
+            if kind == "desktop" and values["libc"] == "musl":
+                return replace(MUSL_CONSOLE, desktop=choice)
             step += 1
     return InstallerProfile(**values)
 
@@ -157,8 +170,10 @@ def read_accounts(profile):
     else:
         username = ask("Desktop username for the sign-in screen", "zack")
     accounts.check_username(username, core.base_source())
-    if profile.libc == "musl":
+    if profile == MUSL_CONSOLE:
         print("For administration, sign in as root on a separate console (Alt+F2).")
+    elif profile.libc == "musl":
+        print("Use your login password for sudo. The root account has a separate password.")
     else:
         print("Use your account password for sudo and the root password for su.")
     return hostname, root_password, username, read_password(username, profile.libc)

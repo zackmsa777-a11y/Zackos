@@ -7,8 +7,6 @@ import tempfile
 import time
 from types import SimpleNamespace
 
-from PIL import Image, ImageChops, ImageStat
-
 HERE = Path(__file__).resolve().parent
 VM = runpy.run_path(str(HERE / "test-vm-install.py"))
 PROBE = "python3 /tmp/zackos-check-plasma.py "
@@ -36,54 +34,6 @@ def sign_in(vm, disk, password):
         key(vm, character)
     key(vm, "ret")
     disk.wait("pgrep -u tester -f '/[.]?kwin_x11(-wrapped)?( |$)' && pgrep -u tester -f '/[.]?plasmashell(-wrapped)?( |$)'", 100)
-
-
-def capture_wallpaper(vm, output):
-    # Require the plain desktop and a panel at both ends of the bottom edge.
-    until = time.monotonic() + (480 if vm.options.accel == "tcg" else 45)
-    ready = False
-    while time.monotonic() < until:
-        vm.screen(output)
-        with Image.open(output) as source:
-            frame = source.convert("RGB")
-        w, h = frame.size
-        area = (w//10, h//4, 9*w//10, 3*h//4)
-        difference = ImageChops.difference(frame, Image.new("RGB", frame.size, "#303438"))
-        ends = [(0, h-25, w//6, h-3), (5*w//6, h-25, w, h-3)]
-        visible = (max(ImageStat.Stat(difference.crop(area)).mean) < 4 and
-                   all(max(ImageStat.Stat(difference.crop(edge)).mean) > 7 for edge in ends))
-        if ready and visible:
-            return frame
-        ready = visible
-        time.sleep(1.5 if vm.options.accel == "tcg" else .6)
-    raise RuntimeError("The charcoal desktop and bottom panel did not appear together")
-
-
-def capture_launcher(vm, desktop, output):
-    # A change in the clock can look like the menu opening. Sample just
-    # the area above the launcher button.
-    w, h = desktop.size
-    region = (0, max(h // 3, h - 500), min(w // 2, 620), h - 38)
-    until = time.monotonic() + (120 if vm.options.accel == "tcg" else 15)
-    previous = None
-    while time.monotonic() < until:
-        time.sleep(.6)
-        vm.screen(output)
-        with Image.open(output) as source:
-            image = source.convert("RGB")
-        if image.size != desktop.size:
-            previous = None
-            continue
-        diff = ImageChops.difference(desktop, image).crop(region)
-        if max(ImageStat.Stat(diff).mean) <= 9:
-            previous = None
-            continue
-        if previous is not None:
-            changes = ImageChops.difference(previous, diff).convert("L").histogram()
-            if sum(changes[8:]) <= diff.width * diff.height // 500:
-                return
-        previous = diff
-    raise RuntimeError("The application launcher did not appear")
 
 
 def check(vm, iso, init, out, install_timeout=None):
@@ -123,12 +73,12 @@ def check(vm, iso, init, out, install_timeout=None):
         # Plasmashell can take a while to load its first QML scene. A D-Bus
         # call here can time out even though the process is already running.
         disk.wait("! pgrep -u tester -f '/[.]?ksplashqml(-wrapped)?( |$)'", 300 if tcg else 100)
-        desktop = capture_wallpaper(vm, out / "plasma-desktop.png")
+        desktop = VM["capture_plasma_desktop"](vm, out / "plasma-desktop.png")
         disk.wait(PROBE + "layout", 70)
         print(disk.run(PROBE + "layout"), flush=True)
 
         disk.run(PROBE + "launcher")
-        capture_launcher(vm, desktop, out / "plasma-launcher.png")
+        VM["capture_plasma_launcher"](vm, desktop, out / "plasma-launcher.png")
         key(vm, "esc")
         disk.run(PROBE + "konsole")
         disk.wait("pgrep -xu tester zsh && ls /home/tester/.cache/zsh/zcompdump-* >/dev/null "

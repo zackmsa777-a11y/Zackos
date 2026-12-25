@@ -1,3 +1,6 @@
 # Use the active system profile for login shells, including text consoles.
 typeset -U path PATH
-path=(/nix/var/nix/profiles/default/bin /usr/local/bin $path)
+path=(/usr/local/bin $path)
+if [[ -d /nix/var/nix/profiles/default/bin ]]; then
+    path=(/nix/var/nix/profiles/default/bin $path)
+fi

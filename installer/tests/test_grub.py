@@ -28,7 +28,7 @@ class RecoveryMenuTests(unittest.TestCase):
         self.nix_tool.parent.mkdir(parents=True)
         self.nix_tool.touch(mode=mode)
 
-    def assert_menu(self, *, recovery, graphical=False):
+    def assert_menu(self, *, recovery, graphical=False, musl=False):
         core.write_grub_cfg("test-partition")
         lines = (self.root / "boot/grub/grub.cfg").read_text().splitlines()
         self.assertIn("set default=0", lines)
@@ -37,6 +37,7 @@ class RecoveryMenuTests(unittest.TestCase):
         normal = kernel
         if graphical:
             expected.append("set gfxpayload=keep")
+        if graphical and not musl:
             normal += " quiet loglevel=3 init=/usr/local/lib/zackos-installer/boot/installed-init"
         expected.extend([normal + " console=tty0 console=ttyS0,115200", "}"])
         if recovery:
@@ -49,6 +50,18 @@ class RecoveryMenuTests(unittest.TestCase):
         core.install_init("sysvinit")
         self.assertFalse(self.sulogin.is_symlink())
         self.assert_menu(recovery=False)
+
+    def test_musl_desktops_keep_the_framebuffer_and_boot_busybox(self):
+        (self.root / "lib").mkdir()
+        (self.root / "lib/ld-musl-x86_64.so.1").symlink_to("libc.so")
+        self.assert_menu(recovery=False, musl=True)
+        for name in ("etc/lightdm/lightdm.conf", "etc/sddm.conf"):
+            with self.subTest(display_manager=name):
+                config = self.root / name
+                config.parent.mkdir(parents=True, exist_ok=True)
+                config.touch()
+                self.assert_menu(recovery=False, graphical=True, musl=True)
+                config.unlink()
 
     def test_existing_system_sulogin_takes_precedence_over_nix(self):
         self.sulogin.touch(mode=0o755)

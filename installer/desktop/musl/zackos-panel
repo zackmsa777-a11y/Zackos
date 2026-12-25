@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ "$1" = launcher ] && gapplication action org.zackos.Panel launcher 2>/dev/null; then
+    exit 0
+fi
+exec python3 /usr/local/lib/zackos-panel/main.py "$@"

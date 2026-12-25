@@ -6,7 +6,7 @@ INSTALLER_SRC=$(cd "$(dirname "$0")" && pwd)
 echo "=== [1/9] apt/tooling ==="
 sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true
 apt-get update -qq
-apt-get install -y -qq procps qemu-system-x86 squashfs-tools squashfs-tools-ng xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools e2fsprogs cpio git curl bison flex bc libelf-dev libssl-dev build-essential pkg-config libdrm-dev libpng-dev zlib1g-dev libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils libcrypt-dev libpsl-dev libidn2-dev libunistring-dev libnghttp2-dev linux-libc-dev bzip2 file kmod
+apt-get install -y -qq python3 procps qemu-system-x86 squashfs-tools squashfs-tools-ng xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools e2fsprogs cpio git curl bison flex bc libelf-dev libssl-dev build-essential pkg-config libdrm-dev libpng-dev zlib1g-dev libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils libcrypt-dev libpsl-dev libidn2-dev libunistring-dev libnghttp2-dev linux-libc-dev bzip2 file kmod
 
 mkdir -p "$WORK"
 cd "$WORK"
@@ -39,6 +39,7 @@ rm initrd.cpio
 cp "$INSTALLER_SRC/../system/live/zack-live-init.sh" initrd_work/init
 chmod +x initrd_work/init
 "$INSTALLER_SRC/package-installer.sh" "$WORK/initrd_work/zackinstaller"
+"$INSTALLER_SRC/musl/build-desktop.py" "$WORK/initrd_work/zackinstaller" "$WORK/musl"
 (cd initrd_work && find . -print | cpio -o -H newc --quiet | gzip -9) > iso_layout/boot/initramfs.img
 
 echo "=== [5/9] prep chroot (dev nodes, resolv.conf, installer files) ==="
@@ -137,6 +138,7 @@ echo "squash size: $(du -sh squash_installer.img | cut -f1)"
 
 rm -rf iso_final
 mkdir -p iso_final/boot/grub
+mv "$WORK/musl" iso_final/musl
 cp iso_layout/boot/{vmlinuz,initramfs.img} iso_final/boot/
 unsquashfs -cat squash_installer.img "$image" | cmp - iso_final/boot/vmlinuz
 cp squash_installer.img iso_final/squash.img

@@ -169,23 +169,32 @@ class WizardTests(unittest.TestCase):
         self.wait_for(lambda: bool(self.jobs))
         self.assertEqual(self.jobs[0]["desktop"], "oxwm")
 
-    def test_musl_has_one_valid_combination_and_restores_glibc_choices(self):
+    def test_musl_keeps_desktop_and_restores_glibc_init(self):
         self.open_destination()
         self.assertEqual(self.w.libc.get_active_id(), "glibc")
         self.w.desktop.set_active_id("oxwm")
         self.w.init.set_active_id("sysvinit")
         self.w.libc.set_active_id("musl")
-        for field, value in ((self.w.desktop, "none"), (self.w.init, "busybox")):
-            self.assertFalse(field.get_sensitive())
-            self.assertEqual(field.get_active_id(), value)
-        self.assertIn("Offline console", self.w.source_hint.get_text())
-        self.assertNotIn("sudo", self.w.account_hint.get_text())
+        self.assertTrue(self.w.desktop.get_sensitive())
+        self.assertEqual(self.w.desktop.get_active_id(), "oxwm")
+        self.assertFalse(self.w.init.get_sensitive())
+        self.assertEqual(self.w.init.get_active_id(), "busybox")
+        self.assertIn("No internet", self.w.source_hint.get_text())
+        self.assertIn("sudo", self.w.account_hint.get_text())
         self.w.libc.set_active_id("glibc")
         self.assertEqual(self.w.desktop.get_active_id(), "oxwm")
         self.assertEqual(self.w.init.get_active_id(), "sysvinit")
         self.assertFalse(self.w.init.set_active_id("busybox"))
         self.assertTrue(self.w.init.get_sensitive())
+        self.w.desktop.set_active_id("plasma-x11")
         self.w.libc.set_active_id("musl")
+        self.assertEqual(self.w.desktop.get_active_id(), "plasma-wayland")
+        self.assertFalse(self.w.desktop.set_active_id("plasma-x11"))
+        self.w.libc.set_active_id("glibc")
+        self.assertEqual(self.w.desktop.get_active_id(), "plasma-x11")
+        self.w.libc.set_active_id("musl")
+        self.w.desktop.set_active_id("none")
+        self.assertNotIn("sudo", self.w.account_hint.get_text())
         self.review()
         summary = [row.get_children()[1].get_text() for row in self.w.summary.get_children()]
         self.assertIn("Console only  ·  BusyBox  ·  musl", summary)
@@ -193,6 +202,16 @@ class WizardTests(unittest.TestCase):
         self.submit()
         self.wait_for(lambda: bool(self.jobs))
         self.assertEqual([self.jobs[0][k] for k in ("libc", "desktop", "init")], ["musl", "none", "busybox"])
+
+    def test_install_musl_desktop(self):
+        self.open_destination()
+        self.w.libc.set_active_id("musl")
+        self.assertEqual(self.w.desktop.get_active_id(), "i3")
+        self.w.desktop.set_active_id("oxwm")
+        self.review()
+        self.submit()
+        self.wait_for(lambda: bool(self.jobs))
+        self.assertEqual([self.jobs[0][k] for k in ("libc", "desktop", "init")], ["musl", "oxwm", "busybox"])
 
     def test_welcome_back_and_try(self):
         self.assertFalse(self.w.footer.get_visible())
