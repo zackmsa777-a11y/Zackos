@@ -58,6 +58,7 @@ jobs:
           - {platform: qemu, video: virtio, firmware: uefi, init: runit, accel: kvm, shutdown: acpi, desktop: oxwm}
           - {platform: qemu, video: std, firmware: uefi, init: runit, accel: kvm, shutdown: acpi}
           - {platform: qemu, video: vmware, firmware: bios, init: sysvinit, accel: kvm, shutdown: user}
+          - {platform: qemu, video: vmware, firmware: uefi, desktop: musl, accel: kvm, shutdown: acpi}
           - {platform: qemu, video: virtio, firmware: bios, init: runit, accel: tcg, shutdown: acpi}
           - {platform: virtualbox, video: vmsvga, firmware: bios, init: runit, accel: native, shutdown: user}
           - {platform: virtualbox, video: vboxsvga, firmware: uefi, init: runit, accel: native, shutdown: acpi}
@@ -110,7 +111,8 @@ jobs:
           cat ZackOS-i3.iso.part* > ZackOS-i3.iso
           sha256sum -c ZackOS-i3.iso.sha256
           rm ZackOS-i3.iso.part*
-          args=("$GITHUB_WORKSPACE/installer/test-vm-install.py" ZackOS-i3.iso "$PLATFORM" "$VIDEO" "$FIRMWARE" --init "$INIT" --shutdown "$SHUTDOWN" --output "$RUNNER_TEMP/screens")
+          args=("$GITHUB_WORKSPACE/installer/test-vm-install.py" ZackOS-i3.iso "$PLATFORM" "$VIDEO" "$FIRMWARE" --shutdown "$SHUTDOWN" --output "$RUNNER_TEMP/screens")
+          if [[ $DESKTOP == musl ]]; then args+=(--libc musl); else args+=(--init "$INIT"); fi
           if [[ $DESKTOP == oxwm ]]; then args+=(--desktop oxwm --offline); fi
           if [[ $DESKTOP == plasma-x11 ]]; then
             sudo /usr/bin/python3 -u "$GITHUB_WORKSPACE/installer/test-plasma-install.py" ZackOS-i3.iso "$INIT" --memory-mib "$MEMORY_MIB" --output "$RUNNER_TEMP/screens"

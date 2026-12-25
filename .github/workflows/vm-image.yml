@@ -27,7 +27,8 @@ jobs:
       - name: Install image tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends grub-common grub-pc-bin grub-efi-amd64-bin mtools xorriso squashfs-tools cpio libdrm-dev libpng-dev zlib1g-dev libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils bc bison flex libssl-dev libelf-dev kmod libcrypt-dev libpsl-dev libidn2-dev libunistring-dev libnghttp2-dev pkg-config
+          sudo apt-get install -y --no-install-recommends grub-common grub-pc-bin grub-efi-amd64-bin mtools xorriso squashfs-tools cpio libdrm-dev libpng-dev zlib1g-dev libx11-dev libxinerama-dev libxft-dev libfontconfig-dev libfreetype-dev patchelf xz-utils bc bison flex libssl-dev libelf-dev kmod libcrypt-dev libpsl-dev libidn2-dev libunistring-dev libnghttp2-dev pkg-config \
+            build-essential linux-libc-dev bzip2 file
       - name: Fetch the verified v5.8 base
         working-directory: ${{ runner.temp }}
         run: |

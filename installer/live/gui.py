@@ -15,7 +15,7 @@ from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import accounts
-from providers.profile import DESKTOPS
+from providers.profile import DESKTOPS, LIBCS
 
 STEPS = ("Welcome", "Destination", "Account", "Review")
 INITS = {"runit": "runit", "sysvinit": "SysVinit"}
@@ -175,7 +175,8 @@ class Wizard(Gtk.ApplicationWindow):
     def heading(self, title, subtitle):
         box = column(5)
         box.add(label(title, "heading", True))
-        box.add(label(subtitle, "lede", True))
+        box.subtitle = label(subtitle, "lede", True)
+        box.add(box.subtitle)
         return box
 
     def welcome(self):
@@ -228,10 +229,11 @@ class Wizard(Gtk.ApplicationWindow):
         area.set_min_content_height(86 if self.compact else 104)
         area.add(self.disklist)
         box.pack_start(area, True, True, 0)
-        opts = Gtk.Box(spacing=18, homogeneous=True)
+        opts = Gtk.Box(spacing=12, homogeneous=True)
         self.desktop = choices(DESKTOPS, "i3")
         self.init = choices(INITS, "runit")
-        for text, field in (("Desktop", self.desktop), ("Init system", self.init)):
+        self.libc = choices(LIBCS, "glibc")
+        for text, field in (("Desktop", self.desktop), ("Init system", self.init), ("C library", self.libc)):
             field.get_accessible().set_name(text)
             col = column(6)
             col.add(label(text, "legend"))
@@ -242,10 +244,36 @@ class Wizard(Gtk.ApplicationWindow):
         box.add(self.source_hint)
         for field in (self.desktop, self.init):
             field.connect("changed", self.source_changed)
+        self.libc.connect("changed", self.library_changed)
         self.source_changed()
         return box
 
+    def library_changed(self, *_):
+        console = self.libc.get_active_id() == "musl"
+        if console:
+            self.glibc_choices = self.desktop.get_active_id(), self.init.get_active_id()
+            self.init.append("busybox", "BusyBox")
+            self.desktop.set_active_id("none")
+            self.init.set_active_id("busybox")
+        else:
+            desktop, init = self.glibc_choices
+            self.desktop.set_active_id(desktop)
+            self.init.set_active_id(init)
+            self.init.remove(len(INITS))
+        self.desktop.set_sensitive(not console)
+        self.init.set_sensitive(not console)
+        self.account_hint.set_text(self.account_help())
+        self.source_changed()
+
+    def account_help(self):
+        if self.libc.get_active_id() == "musl":
+            return "For administration, sign in as root on a separate console (Alt+F2)."
+        return "Use your login password for sudo and the root password for su."
+
     def source_changed(self, *_):
+        if self.libc.get_active_id() == "musl":
+            self.source_hint.set_text("Offline console only. Choose GNU glibc for a desktop or Nix.")
+            return
         desktop = self.desktop.get_active_id()
         online = desktop == "plasma-x11" or (desktop == "none" and self.init.get_active_id() == "runit")
         self.source_hint.set_text("Internet access required to download packages." if online
@@ -302,7 +330,8 @@ class Wizard(Gtk.ApplicationWindow):
         if event.state & Gdk.ModifierType.SHIFT_MASK:
             self.refresh.grab_focus()
         else:
-            self.desktop.child_focus(Gtk.DirectionType.TAB_FORWARD)
+            field = self.desktop if self.desktop.get_sensitive() else self.libc
+            field.child_focus(Gtk.DirectionType.TAB_FORWARD)
         return True
 
     def disk_chosen(self, _list, row):
@@ -311,9 +340,11 @@ class Wizard(Gtk.ApplicationWindow):
             self.forward.set_sensitive(self.disk is not None)
 
     def account(self):
-        box = column(12 if self.compact else 17)
-        box.add(self.heading("Create your account", "Use your login password for sudo and the root password for su."))
-        grid = Gtk.Grid(column_spacing=16, row_spacing=10 if self.compact else 14, column_homogeneous=True)
+        box = column(8 if self.compact else 17)
+        heading = self.heading("Create your account", self.account_help())
+        self.account_hint = heading.subtitle
+        box.add(heading)
+        grid = Gtk.Grid(column_spacing=16, row_spacing=6 if self.compact else 14, column_homogeneous=True)
         for index, (key, title, default, secret) in enumerate((
             ("username", "Username", "zack", False), ("hostname", "Computer name", "zackos", False),
             ("user_password", "Your password", "", True), ("user_confirm", "Confirm your password", "", True),
@@ -326,7 +357,7 @@ class Wizard(Gtk.ApplicationWindow):
             field.get_accessible().set_name(title)
             field.connect("activate", self.advance_field)
             field.connect("changed", self.account_changed)
-            col = column(6)
+            col = column(4 if self.compact else 6)
             col.add(label(title, "legend", True))
             col.pack_end(field, False, False, 0)
             grid.attach(col, index % 2, index // 2, 1, 1)
@@ -365,7 +396,7 @@ class Wizard(Gtk.ApplicationWindow):
         for name, value in (
             ("Disk", f'{disk["model"]}  ·  {disk["bytes"]/1024**3:.1f} GiB'),
             ("Device", disk["path"]),
-            ("System", f"{self.desktop.get_active_text()}  ·  {self.init.get_active_text()}"),
+            ("System", "  ·  ".join(field.get_active_text() for field in (self.desktop, self.init, self.libc))),
             ("Account", f'{self.fields["username"].get_text()}@{self.fields["hostname"].get_text()}'),
         ):
             row = Gtk.Box(spacing=12)
@@ -440,8 +471,11 @@ class Wizard(Gtk.ApplicationWindow):
 
     def values(self):
         values = {key: field.get_text() for key, field in self.fields.items()}
+        def password(value):
+            accounts.check_password(value, self.libc.get_active_id())
+
         for key, check in (("username", accounts.check_username), ("hostname", accounts.check_hostname),
-                           ("user_password", accounts.check_password), ("root_password", accounts.check_password)):
+                           ("user_password", password), ("root_password", password)):
             try:
                 check(values[key])
             except ValueError:
@@ -484,7 +518,8 @@ class Wizard(Gtk.ApplicationWindow):
             self.message()
             self.send("install", self.install_requested, disk=self.disk["path"],
                       identity=self.disk["identity"], erase=True,
-                      desktop=self.desktop.get_active_id(), init=self.init.get_active_id(), **fields)
+                      desktop=self.desktop.get_active_id(), init=self.init.get_active_id(),
+                      libc=self.libc.get_active_id(), **fields)
         else:
             self.go(self.page+1)
 

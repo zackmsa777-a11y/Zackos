@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, "/usr/local/lib/zackos-installer")
 import accounts
 import core
-from providers.profile import DESKTOPS, TILING_DESKTOPS, InstallerProfile
+from providers.profile import DESKTOPS, MUSL_CONSOLE, TILING_DESKTOPS, InstallerProfile
 from providers.registry import PROVIDERS, validate_profile
 
 PROFILE_FIELDS = ("libc", "package_manager", "init", "bootloader", "desktop")
@@ -37,8 +37,12 @@ def choose(kind, default):
         print(f"\n{label}")
         for index, provider in options.items():
             note = "Experimental" if provider.status == "experimental" else DESKTOP_LABELS.get(provider.name, "")
+            if kind == "libc":
+                note = provider.notes
             print(f"  {index}) {provider.name:<12} {note}".rstrip())
         raw = ask("Choice", default)
+    if kind == "libc" and raw.lower() == "gnu":
+        return "glibc"
     if raw == "back" or any(provider.name == raw for provider in options.values()):
         return raw
     if raw.isdecimal() and (number := int(raw)) in options:
@@ -50,11 +54,16 @@ def choose_profile(previous=None):
     print("\n1 of 3   System")
     print("Enter a number or name. Press Enter to keep the value in brackets.")
     print("Use back at menus or the erase prompt. Ctrl+C cancels setup.")
+    if previous and previous.libc == "musl":
+        previous = None
     values = (previous or InstallerProfile(init="runit")).to_dict()
     step = len(PROFILE_FIELDS) - 1 if previous else 0
     while step < len(PROFILE_FIELDS):
         kind = PROFILE_FIELDS[step]
         choice = choose(kind, values[kind])
+        if kind == "libc" and choice == "musl":
+            print("ZackOS musl uses BusyBox init and a text console. No desktop or package manager.")
+            return MUSL_CONSOLE
         if choice == "back":
             step = max(0, step - 1)
         else:
@@ -68,7 +77,7 @@ def prepare_profile(profile):
         errors = validate_profile(profile, require_implemented=True)
         if errors:
             raise ValueError("\n".join(errors))
-        if (profile.desktop == "none" and profile.init == "sysvinit") or core.bundled_desktop(profile):
+        if profile.libc == "musl" or (profile.desktop == "none" and profile.init == "sysvinit") or core.bundled_desktop(profile):
             return profile
         print("\nThis setup needs internet access. Checking the Nix package cache...")
         try:
@@ -127,10 +136,10 @@ def choose_destination(profile):
             sys.exit(0)
 
 
-def read_password(account):
+def read_password(account, libc="glibc"):
     prompt = "Root password" if account == "root" else f"Password for {account}"
     password = getpass.getpass(prompt + ": ")
-    accounts.check_password(password)
+    accounts.check_password(password, libc)
     if password != getpass.getpass(f"Confirm {account} password: "):
         raise ValueError(f"The passwords for {account} do not match.")
     return password
@@ -140,7 +149,7 @@ def read_accounts(profile):
     print("\n3 of 3   Computer and accounts")
     hostname = ask("Hostname", "zackos")
     accounts.check_hostname(hostname)
-    root_password = read_password("root")
+    root_password = read_password("root", profile.libc)
     if profile.desktop == "none":
         username = ask("Regular username (press Enter to skip)")
         if not username:
@@ -148,8 +157,11 @@ def read_accounts(profile):
     else:
         username = ask("Desktop username for the sign-in screen", "zack")
     accounts.check_username(username, core.base_source())
-    print("Use your account password for sudo and the root password for su.")
-    return hostname, root_password, username, read_password(username)
+    if profile.libc == "musl":
+        print("For administration, sign in as root on a separate console (Alt+F2).")
+    else:
+        print("Use your account password for sudo and the root password for su.")
+    return hostname, root_password, username, read_password(username, profile.libc)
 
 
 def main():

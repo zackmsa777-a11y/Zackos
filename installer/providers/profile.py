@@ -6,12 +6,13 @@ import json
 # i3 and OxWM share the X11 packages on the ISO.
 TILING_DESKTOPS = ("i3", "oxwm")
 DESKTOPS = {"i3": "i3 desktop", "oxwm": "OxWM (X11)", "none": "Console only", "plasma-x11": "KDE Plasma X11"}
+LIBCS = {"glibc": "GNU glibc", "musl": "musl"}
 
 CHOICES = {
     "base": ("lfs",),
-    "libc": ("glibc", "musl"),
-    "package_manager": ("apt", "emerge", "xbps", "nix"),
-    "init": ("sysvinit", "runit", "openrc", "systemd"),
+    "libc": tuple(LIBCS),
+    "package_manager": ("apt", "emerge", "xbps", "nix", "none"),
+    "init": ("sysvinit", "runit", "openrc", "systemd", "busybox"),
     "bootloader": ("grub", "limine", "systemd-boot", "refind"),
     "desktop": (*DESKTOPS, "hyprland"),
     "persistence": ("overlay", "none"),
@@ -39,8 +40,11 @@ class InstallerProfile:
             value = getattr(self, field)
             if value not in choices:
                 errors.append(f"{field}={value!r} is not one of: {', '.join(choices)}")
-        if self.desktop == "hyprland" and self.libc == "musl":
-            errors.append("hyprland+musl is experimental and is not enabled yet")
+        if self.libc == "musl":
+            if self.desktop != "none" or self.package_manager != "none" or self.init != "busybox":
+                errors.append("musl requires the BusyBox console without Nix or a desktop.")
+        elif self.package_manager == "none" or self.init == "busybox":
+            errors.append("BusyBox init and the package-free profile require musl.")
         return errors
 
     def to_toml(self):
@@ -51,3 +55,6 @@ class InstallerProfile:
 
     def to_dict(self):
         return asdict(self)
+
+
+MUSL_CONSOLE = InstallerProfile(libc="musl", desktop="none", init="busybox", package_manager="none")

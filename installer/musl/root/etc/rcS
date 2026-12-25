@@ -1,0 +1,23 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+# GRUB passes a PARTUUID. There is no udev in this image to create /dev/disk links.
+devnum=$(awk '$5 == "/" {print $3; exit}' /proc/self/mountinfo)
+rootdev=$(readlink -f "/sys/dev/block/$devnum") || exit 1
+mount -o remount,rw "/dev/${rootdev##*/}" / || exit 1
+mount -t tmpfs -o nosuid,nodev tmpfs /run
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+mount -t tmpfs -o nosuid,nodev tmpfs /dev/shm
+hostname "$(cat /etc/hostname)"
+syslogd
+klogd
+ip link set lo up
+# A disconnected cable shouldn't leave the login prompt waiting on DHCP.
+for nic in /sys/class/net/eth* /sys/class/net/en*; do
+    [ -e "$nic" ] || continue
+    ip link set "${nic##*/}" up
+    udhcpc -f -i "${nic##*/}" >/var/log/udhcpc.log 2>&1 &
+    break
+done

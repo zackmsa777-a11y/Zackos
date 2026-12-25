@@ -1,0 +1,12 @@
+::sysinit:/etc/rcS
+::once:/sbin/acpid -f
+tty1::respawn:/sbin/getty -L 38400 tty1 linux
+tty2::respawn:/sbin/getty -L 38400 tty2 linux
+ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt100
+::ctrlaltdel:/sbin/reboot
+# BusyBox runs shutdown actions before it stops syslogd and the other writers.
+::shutdown:/sbin/killall5 -15
+::shutdown:/bin/sleep 1
+::shutdown:/sbin/killall5 -9
+::shutdown:/bin/sync
+::shutdown:/bin/mount -o remount,ro /dev/root /

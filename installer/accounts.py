@@ -23,9 +23,12 @@ def check_username(name, base=None):
                 raise ValueError("That name is already in use by an account or group. Choose another username.")
 
 
-def check_password(value):
+def check_password(value, libc="glibc"):
     if not isinstance(value, str) or not value.strip() or any(c in value for c in "\r\n\x00"):
         raise ValueError("Enter a nonblank password on one line.")
     # libxcrypt's 512-byte passphrase buffer includes the trailing NUL.
     if len(value.encode("utf-8")) > 511:
         raise ValueError("Use a shorter password. The limit is 511 UTF-8 bytes.")
+    # musl's SHA-512 crypt rejects longer input even if setup accepts it.
+    if libc == "musl" and len(value.encode("utf-8")) > 256:
+        raise ValueError("The musl console supports passwords up to 256 UTF-8 bytes.")

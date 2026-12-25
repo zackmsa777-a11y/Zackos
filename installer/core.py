@@ -19,6 +19,7 @@ import urllib.request
 import shutil
 
 import accounts
+from providers import musl
 from providers.profile import TILING_DESKTOPS, InstallerProfile
 from providers.registry import validate_profile
 
@@ -1036,18 +1037,24 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
             raise InstallError("The installation media is missing its UEFI tools.")
         if not efi:
             bios_grub_install()
-        if not Path("/usr/sbin/acpid").is_file():
+        if profile.libc != "musl" and not Path("/usr/sbin/acpid").is_file():
             raise InstallError("The installation media is missing its ACPI power service.")
         # Scripts can call full_install without going through either installer.
         try:
             accounts.check_hostname(hostname)
-            accounts.check_password(root_password)
+            accounts.check_password(root_password, profile.libc)
             if username is not None or profile.desktop != "none":
                 accounts.check_username(username, base_source())
-                accounts.check_password(user_password)
+                accounts.check_password(user_password, profile.libc)
+            console = None
+            if profile.libc == "musl":
+                if destination["bytes"] < (512 + (ESP_MIB if efi else 0)) * 1024**2:
+                    raise InstallError("Choose a disk with at least 512 MiB for musl plus space for the EFI partition.")
+                console = musl.prepare(base_source(), username, root_password, user_password)
         except ValueError as exc:
             raise InstallError(str(exc)) from exc
-        check_capacity(destination, bundled, efi)
+        if not console:
+            check_capacity(destination, bundled, efi)
         report(0, "Preparing the disk")
         part = partition_disk(disk, identity, efi)
         esp = partition_path(disk, 1) if efi else None
@@ -1056,7 +1063,10 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
         format_partition(part)
         with mounted_target(part):
             report(1, "Copying the base system")
-            copy_system()
+            if console:
+                console.install(Path(TARGET))
+            else:
+                copy_system()
             if esp:
                 mountpoint = Path(TARGET, "boot/efi")
                 mountpoint.mkdir(parents=True, exist_ok=True)
@@ -1064,21 +1074,24 @@ def full_install(disk, wm_choice=None, init_choice=None, hostname="zackos",
             write_fstab(part, esp=esp)
             write_profile(profile)
             set_hostname(hostname)
-            set_root_password(root_password)
-            if offline_profile:
-                report(2, "Copying desktop packages from the installation media")
-                populate_desktop(offline_profile)
-            elif profile.desktop == "none":
-                report(2, "Setting up the console")
+            if console:
+                report(3, "Setting up the musl console")
             else:
-                report(2, "Downloading and installing desktop packages")
-            install_wm(profile.desktop, bundled)
-            report(3, "Setting up accounts and services")
-            if username:
-                create_user(username, user_password,
-                            shell=DESKTOP_SHELL if profile.desktop != "none" else "/bin/bash")
-            configure_power(profile.init, username)
-            install_init(profile.init, part, bundled)
+                set_root_password(root_password)
+                if offline_profile:
+                    report(2, "Copying desktop packages from the installation media")
+                    populate_desktop(offline_profile)
+                elif profile.desktop == "none":
+                    report(2, "Setting up the console")
+                else:
+                    report(2, "Downloading and installing desktop packages")
+                install_wm(profile.desktop, bundled)
+                report(3, "Setting up accounts and services")
+                if username:
+                    create_user(username, user_password,
+                                shell=DESKTOP_SHELL if profile.desktop != "none" else "/bin/bash")
+                configure_power(profile.init, username)
+                install_init(profile.init, part, bundled)
             report(4, "Installing GRUB")
             install_bootloader(disk, part, esp=esp)
             if profile.desktop != "none" and username:

@@ -1,0 +1,2 @@
+Type busybox --list to see the available commands.
+For administration, sign in as root on a separate console (Alt+F2).

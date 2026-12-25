@@ -131,6 +131,17 @@ class TextInstallerTests(unittest.TestCase):
         self.assertNotIn("test-user", self.output.getvalue())
         self.assertNotIn("test-root", self.output.getvalue())
 
+    def test_musl_console_skips_nix_and_can_go_back_to_glibc(self):
+        for name in ("2", "musl"):
+            self.console([name, "1", "y", "pc", "tester"], self.passwords)
+            self.assertEqual(self.install.call_args.kwargs["profile"], zackinstall.MUSL_CONSOLE)
+            self.install.reset_mock()
+        self.cache.assert_not_called()
+        self.console(["musl", "back", "gnu", "", "", "", "oxwm", "1", "y", "pc", "tester"], self.passwords)
+        self.assertEqual(self.install.call_args.kwargs["profile"], core.InstallerProfile(init="runit", desktop="oxwm"))
+        self.assertIn("BusyBox console only", self.output.getvalue())
+        self.cache.assert_not_called()
+
     def test_text_hidden_options_are_rejected_before_network_or_disk_checks(self):
         for step, field in enumerate(zackinstall.PROFILE_FIELDS):
             for index, provider in enumerate(zackinstall.PROVIDERS[field], 1):
@@ -367,6 +378,23 @@ class MediaTests(unittest.TestCase):
                                       profile=core.InstallerProfile(desktop="oxwm"))
             binary.write_text('#!/bin/sh\ntest "$1" = --validate && test "$2" -ef "$(dirname "$0")/config.lua"\n')
             core.check_oxwm()
+            cache.assert_not_called()
+            erase.assert_not_called()
+
+    def test_damaged_musl_media_stops_before_erase(self):
+        self.base.mkdir()
+        (self.base / "SHA256SUMS").write_text("0" * 64 + "  busybox\n")
+        is_dir = Path.is_dir
+        with patch.object(core, "disk_inventory", return_value=[disk()]), \
+                patch.object(core.os.path, "ismount", return_value=False), \
+                patch.object(core, "bios_grub_install"), \
+                patch.object(Path, "is_dir", new=lambda p: p != Path("/sys/firmware/efi") and is_dir(p)), \
+                patch.object(core.musl, "PAYLOAD", self.base), \
+                patch.object(core, "check_package_cache") as cache, \
+                patch.object(core, "partition_disk") as erase:
+            with self.assertRaisesRegex(core.InstallError, "musl console"):
+                core.full_install(disk()["path"], identity=disk()["identity"],
+                                  profile=zackinstall.MUSL_CONSOLE, root_password="valid")
             cache.assert_not_called()
             erase.assert_not_called()
 

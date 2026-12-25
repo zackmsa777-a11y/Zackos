@@ -1,0 +1,18 @@
+#!/bin/sh
+# udhcpc passes the lease in the environment. A renewal may omit DNS or routes.
+set -f
+: "${interface:?}"
+case "$1" in
+    deconfig)
+        ip addr flush dev "$interface" scope global
+        ;;
+    bound|renew)
+        ifconfig "$interface" "${ip:?}" netmask "${subnet:-255.255.255.0}" up || exit 1
+        for gateway in ${router:-}; do
+            ip route replace default via "$gateway" dev "$interface" && break
+        done
+        for server in ${dns:-}; do
+            printf 'nameserver %s\n' "$server"
+        done > /etc/resolv.conf
+        ;;
+esac

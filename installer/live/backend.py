@@ -16,7 +16,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import accounts
 import core
-from providers.profile import DESKTOPS, InstallerProfile
+from providers.profile import InstallerProfile
+from providers.registry import validate_profile
 
 SOCKET = "/run/zackos-install.sock"
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -27,25 +28,30 @@ def validate(job):
     disk = next((d for d in core.disk_inventory() if d["path"] == job.get("disk")), None)
     if not disk or job.get("erase") is not True or disk["identity"] != job.get("identity"):
         raise ValueError("Select the destination again and confirm that it can be erased.")
-    if job.get("desktop") not in DESKTOPS or job.get("init") not in ("runit", "sysvinit"):
-        raise ValueError("Choose an available desktop and init system.")
+    libc = job.get("libc", "glibc")
+    profile = InstallerProfile(libc=libc, desktop=job.get("desktop"), init=job.get("init"),
+                               package_manager="none" if libc == "musl" else "nix")
+    errors = validate_profile(profile, require_implemented=True)
+    if errors:
+        raise ValueError("Choose an available C library, desktop and init system.")
     accounts.check_hostname(job["hostname"])
     accounts.check_username(job["username"], core.MEDIA_BASE)
-    accounts.check_password(job["root_password"])
-    accounts.check_password(job["user_password"])
+    accounts.check_password(job["root_password"], libc)
+    accounts.check_password(job["user_password"], libc)
+    return profile
 
 
 def worker():
     os.umask(0o022)
     job = json.load(sys.stdin)
     try:
-        validate(job)
+        profile = validate(job)
         def progress(step, message):
             print("@@stage " + json.dumps([step, message]), flush=True)
         core.full_install(disk=job["disk"], identity=job["identity"], hostname=job["hostname"],
                           username=job["username"], user_password=job["user_password"],
                           root_password=job["root_password"], progress=progress,
-                          profile=InstallerProfile(desktop=job["desktop"], init=job["init"]))
+                          profile=profile)
     except Exception as error:
         print("@@error " + str(error), flush=True)
         return 1

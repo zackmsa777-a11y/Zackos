@@ -46,6 +46,17 @@ class LiveValidationTests(unittest.TestCase):
                         desktop="i3", init="runit", hostname="pc.test", username="tester",
                         root_password=" test root ", user_password="  test user")
 
+    def test_library_and_desktop_must_agree(self):
+        self.assertEqual(backend.validate(self.job).libc, "glibc")
+        job = dict(self.job, libc="musl", desktop="none", init="busybox")
+        profile = backend.validate(job)
+        self.assertEqual((profile.libc, profile.package_manager), ("musl", "none"))
+        for override in (dict(libc="other"), dict(libc="glibc"), dict(desktop="i3"),
+                         dict(init="runit"), dict(user_password="é" * 129)):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                backend.validate({**job, **override})
+        backend.validate(dict(job, root_password="é" * 128))
+
     def test_live_desktop_choices(self):
         for init in ("runit", "sysvinit"):
             backend.validate(dict(self.job, desktop="oxwm", init=init))

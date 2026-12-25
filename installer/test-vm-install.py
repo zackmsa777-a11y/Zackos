@@ -139,6 +139,29 @@ class Serial:
                  "tail -8 /var/log/lightdm/lightdm.log 2>/dev/null || true; exit 1", host_timeout)
 
 
+class MuslSerial(Serial):
+    """Use the same UART with BusyBox ash. This profile has no Bash or base64."""
+
+    def login(self, password, account):
+        self.until(b"login:", 360 if self.tcg else 200)
+        self.send(account)
+        self.until(b"Password:", 40)
+        time.sleep(.2)
+        self.send(password)
+        self.until(b"# " if account == "root" else b"$ ", 45)
+        self.send("stty -echo cols 240; export PS1=ZACK_''TEST'>'")
+        self.until(self.prompt, 15)
+
+    def run(self, body, timeout=40):
+        self.send(f"(set -e; {body}); printf '\\nZS%s:ZE\\n' \"$?\"")
+        reply = self.until(self.prompt, timeout)
+        result = re.search(r"(?m)^ZS(\d+):ZE$", reply)
+        if not result or result[1] != "0":
+            raise RuntimeError("BusyBox check failed: " + reply[-700:])
+        # The serial console also receives timestamped messages from the kernel.
+        return re.sub(r"(?m)^\[\s*\d+\.\d+\] .*$", "", reply[:result.start()]).strip()
+
+
 class Qemu:
     def __init__(self, work, options):
         self.work = work
@@ -370,14 +393,14 @@ def check_console_terminals(disk):
                    "ps -C agetty -o tty=,args= | grep -E '^[[:space:]]*tty1[[:space:]].*agetty .*tty1'"))
 
 
-def install_as_live(live, desktop, init, root_pass, user_pass, install_timeout=None):
+def install_as_live(live, desktop, init, root_pass, user_pass, install_timeout=None, *, libc="glibc"):
     if install_timeout is None:
         install_timeout = 5400 if live.tcg else 900
     # Leave time for startup, disk discovery and the final status reply.
     host_timeout = install_timeout + (120 if live.tcg else 50)
     live.write_script((HERE / "tests/install-as-live.py").read_text(), "/tmp/zack-test-install.py")
     live.run("chmod 644 /tmp/zack-test-install.py")
-    options = json.dumps(dict(desktop=desktop, init=init, root_password=root_pass, user_password=user_pass))
+    options = json.dumps(dict(desktop=desktop, init=init, libc=libc, root_password=root_pass, user_password=user_pass))
     command = f"/usr/bin/python3 /tmp/zack-test-install.py --install-timeout {install_timeout}"
     print(live.run(f"echo {shlex.quote(options)} | su -s /bin/sh -c {shlex.quote(command)} live", host_timeout), flush=True)
 
@@ -419,6 +442,37 @@ def check_system_tools(disk, root_pass, user_pass, *, online=False):
     print("Verified separate su and sudo passwords from the regular account.", flush=True)
 
 
+def check_musl(vm, opt, root_pass, user_pass, kernel, firmware, tcg):
+    disk = MuslSerial(vm.serial, user_pass, "tester", tcg=tcg)
+    disk.run('test "$(id -u)" = 1000; test "$HOME" = /home/tester; test ! -r /etc/shadow; touch ~/check')
+    vm.screen(opt.output / "console.png")
+    disk.send("exit")
+    disk.login(root_pass, "root")
+    disk.run(firmware)
+    print(disk.run('test "$(id -u)" = 0; test "$(readlink /proc/1/exe)" = /bin/busybox; '
+                   'test ! -e /lib64/ld-linux-x86-64.so.2; test -s /usr/lib/modules/$(uname -r)/modules.dep; '
+                   'grep -Fx \'libc = "musl"\' /etc/zackos/profile.toml; uname -r; ldd /bin/sh | grep ld-musl'), flush=True)
+    # Console messages can interrupt even a single line of sha256sum output.
+    # Let the guest compare the bytes and send us the exit status.
+    disk.run(f"printf '{kernel}  %s\\n' /boot/vmlinuz-* | sha256sum -c -")
+    print("Matching live and installed kernel SHA-256", kernel, flush=True)
+    if not opt.offline:
+        disk.run("for i in $(seq 1 30); do ip route | grep '^default' && exit 0; sleep 1; done; exit 1", 90)
+    boot_id = disk.run("cat /proc/sys/kernel/random/boot_id")
+    disk.send("reboot")
+    disk.until(b"Linux version ", 360 if tcg else 180)
+    disk.login(root_pass, "root")
+    assert disk.run("cat /proc/sys/kernel/random/boot_id") != boot_id
+    disk.run("test -f /home/tester/check; test -w /etc; pidof acpid")
+    if opt.shutdown == "acpi":
+        vm.acpi()
+    else:
+        disk.send("poweroff")
+    vm.off()
+    disk.sock.close()
+    print("Verified musl user and root login, reboot, persistent home and poweroff.", flush=True)
+
+
 def check_vm(vm, opt):
     root_pass, user_pass = secrets.token_hex(12), secrets.token_hex(10)
     tcg = opt.platform == "qemu" and opt.accel == "tcg"
@@ -435,13 +489,16 @@ def check_vm(vm, opt):
     kernel = live.run("cmp /mnt/cdrom/boot/vmlinuz /mnt/zackos-base/boot/vmlinuz-*; "
                       "sha256sum /mnt/cdrom/boot/vmlinuz | cut -d' ' -f1")
     assert re.fullmatch(r"[0-9a-f]{64}", kernel)
-    install_as_live(live, opt.desktop, opt.init, root_pass, user_pass, opt.install_timeout)
+    print("Live kernel", live.run("uname -r"), flush=True)
+    install_as_live(live, opt.desktop, opt.init, root_pass, user_pass, opt.install_timeout, libc=opt.libc)
     print("Shutting down the live session with the virtual ACPI button.", flush=True)
     vm.acpi()
     vm.off()
     live.sock.close()
 
     vm.boot()
+    if opt.libc == "musl":
+        return check_musl(vm, opt, root_pass, user_pass, kernel, firmware, tcg)
     done = threading.Event()
     grab = None
     if opt.video == "virtio" and opt.accel == "kvm":
@@ -544,8 +601,9 @@ def main():
     parser.add_argument("platform", choices=("qemu", "virtualbox"))
     parser.add_argument("video", choices=("virtio", "std", "vmware", "vmsvga", "vboxsvga"))
     parser.add_argument("firmware", choices=("bios", "uefi"))
-    parser.add_argument("--desktop", choices=("i3", "oxwm"), default="i3")
-    parser.add_argument("--init", choices=("runit", "sysvinit"), default="runit")
+    parser.add_argument("--libc", choices=("glibc", "musl"), default="glibc")
+    parser.add_argument("--desktop", choices=("i3", "oxwm"))
+    parser.add_argument("--init", choices=("runit", "sysvinit"))
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
     parser.add_argument("--offline", action="store_true",
                         help="Remove the QEMU network adapter for installation, first boot and reboot")
@@ -555,6 +613,12 @@ def main():
     parser.add_argument("--move-to-sata", action="store_true", help="Install on VirtIO, then boot the disk on SATA")
     parser.add_argument("--output", type=Path, required=True)
     opt = parser.parse_args()
+    if opt.libc == "musl":
+        if opt.desktop or opt.init:
+            parser.error("--libc musl selects the BusyBox console. Omit --desktop and --init.")
+        opt.desktop, opt.init = "none", "busybox"
+    else:
+        opt.desktop, opt.init = opt.desktop or "i3", opt.init or "runit"
     if opt.install_timeout is not None and opt.install_timeout <= 0:
         parser.error("--install-timeout must be a positive integer")
     if opt.offline and opt.platform != "qemu":

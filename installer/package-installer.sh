@@ -24,8 +24,11 @@ trap 'rm -rf -- "$stage"' EXIT
 test -s "$stage/boot/zack-splash"
 "$src/oxwm/package.sh" "$stage/desktop/oxwm"
 test -s "$stage/desktop/oxwm/oxwm"
+"$src/musl/package.sh" "$stage/musl"
 find "$stage" -type d -exec chmod 755 {} +
 find "$stage" -type f -exec chmod 644 {} +
 chmod 755 "$stage/desktop/oxwm/oxwm" "$stage/power/zackos-power" "$stage/zackinstall" "$stage/desktop/zackos-display" "$stage/boot/"*
+chmod 755 "$stage/musl/busybox" "$stage/musl/libc.so" "$stage/musl/root/etc/rcS" \
+    "$stage/musl/root/usr/share/udhcpc/default.script" "$stage/musl/root/etc/acpi/PWRF/00000080"
 # Start with an empty destination. A merge could bring back files we stopped shipping.
 mv -T -- "$stage" "$dst"

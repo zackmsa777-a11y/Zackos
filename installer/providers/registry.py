@@ -14,11 +14,12 @@ class Provider:
 PROVIDERS = {
     "base": [Provider("base", "lfs", "stable", "Common ZackOS foundation")],
     "libc": [
-        Provider("libc", "glibc", "stable", "Current verified build family"),
-        Provider("libc", "musl", "scaffold", "Requires a dedicated LFS/musl build profile"),
+        Provider("libc", "glibc", "stable", "GNU C Library, desktops and console"),
+        Provider("libc", "musl", "experimental", "BusyBox console only, offline"),
     ],
     "package_manager": [
         Provider("package_manager", "nix", "stable", "Available in the current live build"),
+        Provider("package_manager", "none", "bundled", "Part of the musl console"),
         Provider("package_manager", "apt", "scaffold", "Must be built for LFS; never imports Debian"),
         Provider("package_manager", "emerge", "scaffold", "Portage provider for LFS"),
         Provider("package_manager", "xbps", "scaffold", "XBPS provider for LFS"),
@@ -28,6 +29,7 @@ PROVIDERS = {
         Provider("init", "runit", "experimental", "Existing experimental provider"),
         Provider("init", "openrc", "scaffold", "OpenRC provider planned"),
         Provider("init", "systemd", "scaffold", "Systemd provider planned"),
+        Provider("init", "busybox", "bundled", "Part of the musl console"),
     ],
     "bootloader": [
         Provider("bootloader", "grub", "stable", "Current QEMU-verified bootloader"),

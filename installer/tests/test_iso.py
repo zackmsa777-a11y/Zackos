@@ -26,6 +26,8 @@ class MediaTests(unittest.TestCase):
         # Only the filenames matter here. The session test runs the real OxWM build.
         oxwm = src / "oxwm/package.sh"
         oxwm.write_text('#!/bin/sh\necho window-manager > "$1/oxwm"\n')
+        (src / "musl/package.sh").write_text(
+            '#!/bin/sh\nmkdir "$1"\ncp -R "$(dirname "$0")/root" "$1/"\ntouch "$1/busybox" "$1/libc.so"\n')
         builder = src / "boot/build-splash.sh"
         builder.write_text('#!/bin/sh\necho splash > "$1"\n' + ("exit 1\n" if fail else ""))
         for name in ("desktop/panel/__pycache__/cache", "desktop/panel/main.pyc",
@@ -50,6 +52,40 @@ class MediaTests(unittest.TestCase):
         self.assertIn("FAILED", invalid.stdout)
         self.assertEqual(archive.read_bytes(), b"not an OxWM source archive")
 
+    def test_kernel_and_console_reject_bad_cached_sources_offline(self):
+        pin = INSTALLER.parent / "system/kernel/linux.sha256"
+        for script, variable, archive in (
+                ("boot/build-kernel.sh", "ZACKOS_KERNEL_CACHE", pin.read_text().split()[1]),
+                ("musl/package.sh", "ZACKOS_MUSL_CACHE", "musl-1.2.6.tar.gz")):
+            with self.subTest(archive=archive):
+                env = dict(os.environ, ZACKOS_OFFLINE="1", LC_ALL="C")
+                env[variable] = str(self.work)
+                for damaged in (False, True):
+                    if damaged:
+                        (self.work / archive).write_text("incomplete")
+                    result = subprocess.run([INSTALLER / script, "--fetch"], env=env,
+                                            text=True, capture_output=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("FAILED" if damaged else "Missing", result.stdout + result.stderr)
+
+    def test_old_or_renamed_kernel_cannot_be_reused(self):
+        version = (INSTALLER.parent / "system/kernel/linux.sha256").read_text().split()[1]
+        version = version.removeprefix("linux-").removesuffix(".tar.xz")
+        (self.work / "boot").mkdir()
+        modules = self.work / "usr/lib/modules" / version
+        modules.mkdir(parents=True)
+        (modules / "modules.dep").write_text("modules")
+        for name in (f"config-{version}-lfs-12.4", f"System.map-{version}"):
+            (self.work / "boot" / name).write_text("fixture")
+        for release in ("6.16.1", version):
+            image = self.work / "boot" / f"vmlinuz-{release}-lfs-12.4"
+            image.write_bytes(b"wrong version")
+            result = subprocess.run([INSTALLER / "boot/check-kernel.sh", self.work],
+                                    text=True, capture_output=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Expected Linux " + version, result.stderr)
+            image.unlink()
+
     def test_payload_is_clean_and_readable(self):
         result = self.package()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -60,7 +96,8 @@ class MediaTests(unittest.TestCase):
             self.assertNotIn(".cache", path.parts)
             self.assertFalse(path.name.endswith((".pyc", "~", ".bak", "render-artwork.py")), path)
             executable = path.is_dir() or path.parent.name == "boot" or path.name in {
-                "zackinstall", "zackos-display", "zackos-power", "oxwm"}
+                "zackinstall", "zackos-display", "zackos-power", "oxwm", "busybox", "libc.so",
+                "rcS", "default.script", "00000080"}
             self.assertEqual(path.stat().st_mode & 0o777, 0o755 if executable else 0o644, path)
         providers = [p.relative_to(INSTALLER) for p in (INSTALLER / "providers").glob("*.py")]
         for name in ("zackinstall", "zackinstall.py", "accounts.py", "core.py", *providers,
@@ -74,6 +111,7 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(wallpaper.read_bytes(), (payload / "desktop/orbit.png").read_bytes())
         self.assertEqual((payload / "desktop/oxwm/oxwm").read_text(), "window-manager\n")
         self.assertEqual((payload / "boot/zack-splash").read_text(), "splash\n")
+        self.assertTrue((payload / "musl/root/etc/inittab").is_file())
 
     def test_staged_installer_imports(self):
         result = self.package()

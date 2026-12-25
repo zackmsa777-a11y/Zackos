@@ -1,0 +1,5 @@
+NAME=ZackOS
+ID=zackos
+PRETTY_NAME="ZackOS Classic (musl)"
+VARIANT="musl console"
+VARIANT_ID=musl
