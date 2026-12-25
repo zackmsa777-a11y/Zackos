@@ -12,7 +12,8 @@ mount -t devpts -o gid=5,mode=620 devpts /dev/pts
 mount -t tmpfs -o nosuid,nodev tmpfs /dev/shm
 hostname "$(cat /etc/hostname)"
 syslogd
-klogd
+# Network setup can finish after getty prints the login prompt.
+klogd -c 4
 ip link set lo up
 # A disconnected cable shouldn't leave the login prompt waiting on DHCP.
 for nic in /sys/class/net/eth* /sys/class/net/en*; do

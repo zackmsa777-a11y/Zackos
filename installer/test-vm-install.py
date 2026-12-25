@@ -444,6 +444,7 @@ def check_system_tools(disk, root_pass, user_pass, *, online=False):
 
 def check_musl(vm, opt, root_pass, user_pass, kernel, firmware, tcg):
     disk = MuslSerial(vm.serial, user_pass, "tester", tcg=tcg)
+    disk.run('read level rest < /proc/sys/kernel/printk; test "$level" = 4')
     disk.run('test "$(id -u)" = 1000; test "$HOME" = /home/tester; test ! -r /etc/shadow; touch ~/check')
     vm.screen(opt.output / "console.png")
     disk.send("exit")
